@@ -15,7 +15,8 @@ const api = {
   showConfirmDialog: (options) => ipcRenderer.invoke('show-confirm-dialog', options),
   executeFlow: (data) => ipcRenderer.invoke('execute-flow', data),
   getDbConfig: () => ipcRenderer.invoke('get-db-config'),
-  saveDbConfig: (dbConfig) => ipcRenderer.invoke('save-db-config', dbConfig)
+  saveDbConfig: (dbConfig) => ipcRenderer.invoke('save-db-config', dbConfig),
+  getConfigPath: () => ipcRenderer.invoke('get-config-path')
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

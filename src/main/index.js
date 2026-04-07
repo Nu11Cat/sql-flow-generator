@@ -325,6 +325,11 @@ ipcMain.handle('import-full-config', async () => {
   }
 })
 
+// 获取配置文件路径
+ipcMain.handle('get-config-path', () => {
+  return getConfigPath()
+})
+
 // 获取当前激活方案数据库配置
 ipcMain.handle('get-db-config', () => {
   const dbConfig = getDbConfig()
