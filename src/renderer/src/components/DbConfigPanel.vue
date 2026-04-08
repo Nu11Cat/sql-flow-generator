@@ -23,7 +23,6 @@ const dbConfig = ref({
 
 const isSaving = ref(false)
 const error = ref('')
-const configPath = ref('')
 
 // 加载配置
 async function loadDbConfig() {
@@ -42,14 +41,6 @@ async function loadDbConfig() {
     }
   } catch (err) {
     error.value = '加载数据库配置失败: ' + err.message
-  }
-}
-
-async function loadConfigPath() {
-  try {
-    configPath.value = await window.api.getConfigPath()
-  } catch (err) {
-    console.error('加载配置路径失败:', err)
   }
 }
 
@@ -87,14 +78,12 @@ function close() {
 watch(() => props.visible, (visible) => {
   if (visible) {
     loadDbConfig()
-    loadConfigPath()
   }
 })
 
 onMounted(() => {
   if (props.visible) {
     loadDbConfig()
-    loadConfigPath()
   }
 })
 
@@ -144,11 +133,6 @@ onMounted(() => {
         </div>
         
         <div v-if="error" class="error-message">{{ error }}</div>
-
-        <div class="config-path-info">
-          <span class="config-path-label">配置文件路径：</span>
-          <span class="config-path-value">{{ configPath }}</span>
-        </div>
       </div>
       
       <div class="dialog-footer">
@@ -244,24 +228,6 @@ onMounted(() => {
   color: #f44336;
   font-size: 14px;
   margin-top: 10px;
-}
-
-.config-path-info {
-  margin-top: 15px;
-  padding: 10px;
-  background: #f5f5f5;
-  border-radius: 4px;
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.config-path-label {
-  color: #666;
-  font-weight: bold;
-}
-
-.config-path-value {
-  color: #333;
 }
 
 .dialog-footer {

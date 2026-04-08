@@ -18,6 +18,10 @@ const activeProfileId = ref('')
 // 数据库配置对话框
 const showDbConfig = ref(false)
 
+// 配置文件路径
+const configPath = ref('')
+const showConfigPath = ref(false)
+
 // 输入框对话框状态
 const showInputDialog = ref(false)
 const inputDialogTitle = ref('')
@@ -529,9 +533,22 @@ function deleteStepFromEvent(catId, eventId, stepNum) {
   }
 }
 
+async function loadConfigPath() {
+  try {
+    configPath.value = await window.api.getConfigPath()
+  } catch (err) {
+    console.error('加载配置路径失败:', err)
+  }
+}
+
+function toggleConfigPath() {
+  showConfigPath.value = !showConfigPath.value
+}
+
 onMounted(async () => {
   await loadProfileList()
   await loadConfig()
+  await loadConfigPath()
 })
 </script>
 
@@ -611,13 +628,27 @@ onMounted(async () => {
         >
           导出配置
         </button>
-        <button
-          v-if="appMode === 'config'"
-          class="db-config-btn"
-          @click="showDbConfig = true"
-        >
-          数据库配置
-        </button>
+        <div v-if="appMode === 'config'" class="db-config-wrapper">
+          <button
+            class="db-config-btn"
+            @click="showDbConfig = true"
+          >
+            数据库配置
+          </button>
+          <button
+            class="config-path-btn"
+            title="查看配置文件路径"
+            @click="toggleConfigPath"
+          >
+            ℹ
+          </button>
+          <div v-if="showConfigPath" class="config-path-tooltip">
+            <div class="config-path-content">
+              <div class="config-path-label">配置文件路径：</div>
+              <div class="config-path-value">{{ configPath }}</div>
+            </div>
+          </div>
+        </div>
         <button
           class="mode-btn"
           :class="{ config: appMode === 'config' }"
@@ -778,6 +809,61 @@ html, body, #app {
 
 .db-config-btn:hover {
   background: #45a049;
+}
+
+.db-config-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-right: 10px;
+}
+
+.config-path-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: #4caf50;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  margin-left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.config-path-btn:hover {
+  background: #45a049;
+}
+
+.config-path-tooltip {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  z-index: 1001;
+}
+
+.config-path-content {
+  background: white;
+  border-radius: 6px;
+  padding: 12px 15px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+  max-width: 400px;
+  word-break: break-all;
+  font-size: 12px;
+}
+
+.config-path-label {
+  color: #666;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.config-path-value {
+  color: #333;
 }
 
 .main-content {
