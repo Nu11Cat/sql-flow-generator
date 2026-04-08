@@ -465,7 +465,11 @@ async function executeFlowInternal(eventId, params, context) {
       
       // 检查是否需要从前置步骤选择参数
       const stepParams = step.stepParams || []
-      const paramsNeedSelection = stepParams.filter(p => p.source === 'step')
+      const paramsNeedSelection = stepParams.filter((p) => {
+        if (p.source !== 'step') return false
+        const existedValue = params?.[p.name]
+        return normalizeParamValue(existedValue) === ''
+      })
       
       if (paramsNeedSelection.length > 0) {
         for (const param of paramsNeedSelection) {

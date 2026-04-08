@@ -52,6 +52,7 @@ const showRowSelection = ref(false)
 const rowSelectionInfo = ref(null)
 const selectedRowIndex = ref(0)
 const pendingParams = ref({})
+const pendingExecutionContext = ref({ completedSteps: [], outputFields: {} })
 
 // 监听事件变化，重置参数
 watch(() => props.event, (newEvent) => {
@@ -154,6 +155,10 @@ async function handleExecuteResult(result, params) {
     // 需要用户选择一行
     pendingParams.value = params
     rowSelectionInfo.value = result.selectionInfo
+    pendingExecutionContext.value = {
+      completedSteps: result.completedSteps || [],
+      outputFields: result.outputFields || {}
+    }
     selectedRowIndex.value = 0
     showRowSelection.value = true
     isRunning.value = false
@@ -209,19 +214,21 @@ async function confirmRowSelection() {
   isRunning.value = true
   
   try {
-    const result = await window.api.continueFlow({
+    const plainPayload = JSON.parse(JSON.stringify({
       eventId: props.event.event.id,
       params: pendingParams.value,
       selections: {
-        selectedRow: selectedRow,
+        selectedRow,
         selectedIndex: selectedRowIndex.value,
-        completedSteps: rowSelectionInfo.value.completedSteps,
-        outputFields: rowSelectionInfo.value.outputFields,
-        nextStepIndex: selection.stepIndex + 1,
+        completedSteps: pendingExecutionContext.value.completedSteps,
+        outputFields: pendingExecutionContext.value.outputFields,
+        nextStepIndex: selection.stepIndex,
         paramName: selection.paramName,
         sourceField: selection.sourceField
       }
-    })
+    }))
+
+    const result = await window.api.continueFlow(plainPayload)
     
     await handleExecuteResult(result, pendingParams.value)
   } catch (error) {
@@ -236,10 +243,12 @@ async function confirmRowSelection() {
   }
 }
 
+
 // 取消行选择
 function cancelRowSelection() {
   showRowSelection.value = false
   rowSelectionInfo.value = null
+  pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
   isRunning.value = false
 }
 
@@ -249,6 +258,7 @@ function resetFlow() {
   conclusion.value = ''
   currentStep.value = 0
   availableVars.value = { params: {}, steps: {} }
+  pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
 }
 
 // 获取用户输入参数列表
