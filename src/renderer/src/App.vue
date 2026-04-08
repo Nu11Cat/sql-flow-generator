@@ -870,6 +870,7 @@ html, body, #app {
   display: flex;
   flex: 1;
   overflow: hidden;
+  min-width: 0;
 }
 
 /* 对话框样式 */

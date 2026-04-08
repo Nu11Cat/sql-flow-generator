@@ -883,10 +883,14 @@ function saveEvent() {
 
 <style scoped>
 .content-panel {
+  flex: 1;
+  min-width: 400px;
   padding: 20px;
   height: 100%;
   overflow-y: auto;
+  overflow-x: auto;
   background: #fff;
+  box-sizing: border-box;
 }
 
 .event-title {
@@ -1145,7 +1149,7 @@ function saveEvent() {
 
 .result-table-wrapper {
   max-height: 300px;
-  overflow: auto;
+  overflow-x: auto;
   border: 1px solid #e5e7eb;
   border-radius: 4px;
   background: #fff;
