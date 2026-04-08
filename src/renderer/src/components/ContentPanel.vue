@@ -264,10 +264,8 @@ function openSqlImport() {
 // SQL 导入完成
 function handleSqlImport(data) {
   if (data) {
-    // 设置 SQL
     dialogData.value.sql = data.sql
     
-    // 自动添加缺失的参数
     if (data.params && props.event && props.event.event) {
       const existingParams = props.event.event.params || []
       const existingNames = existingParams.map(p => p.name)
@@ -282,7 +280,6 @@ function handleSqlImport(data) {
         }
       })
       
-      // 通知父组件更新参数
       emit('update-event', {
         params: existingParams,
         steps: props.event.event.steps
@@ -629,7 +626,7 @@ function saveEvent() {
       </div>
     </div>
 
-    <!-- SQL 导入对话框 -->
+    <!-- SQL 导入弹窗 -->
     <SqlImportDialog
       :visible="showSqlImport"
       @close="showSqlImport = false"

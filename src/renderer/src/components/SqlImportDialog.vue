@@ -19,6 +19,17 @@ const whereConditions = ref([])
 const limitValue = ref(100)
 const loading = ref(false)
 const error = ref('')
+const tableSearchQuery = ref('')
+
+// 过滤后的表列表
+const filteredTableList = computed(() => {
+  if (!tableSearchQuery.value) return tableList.value
+  const query = tableSearchQuery.value.toLowerCase()
+  return tableList.value.filter(t => 
+    t.TABLE_NAME.toLowerCase().includes(query) ||
+    (t.TABLE_COMMENT && t.TABLE_COMMENT.toLowerCase().includes(query))
+  )
+})
 
 // 加载表列表
 async function loadTableList() {
@@ -47,7 +58,6 @@ async function loadTableColumns() {
     const result = await window.api.getTableColumns(selectedTable.value)
     if (result.success) {
       tableColumns.value = result.columns || []
-      // 默认全选
       selectedColumns.value = tableColumns.value.map(c => c.COLUMN_NAME)
     } else {
       error.value = result.error || '获取字段列表失败'
@@ -77,13 +87,14 @@ function toggleColumn(colName) {
   }
 }
 
-// 全选/取消全选
-function toggleSelectAll() {
-  if (selectedColumns.value.length === tableColumns.value.length) {
-    selectedColumns.value = []
-  } else {
-    selectedColumns.value = tableColumns.value.map(c => c.COLUMN_NAME)
-  }
+// 全选
+function selectAll() {
+  selectedColumns.value = tableColumns.value.map(c => c.COLUMN_NAME)
+}
+
+// 全不选
+function deselectAll() {
+  selectedColumns.value = []
 }
 
 // 添加 WHERE 条件
@@ -100,7 +111,7 @@ function removeWhereCondition(index) {
   whereConditions.value.splice(index, 1)
 }
 
-// 生成的 SQL 预览
+// 生成的 SQL
 const generatedSql = computed(() => {
   if (!selectedTable.value || selectedColumns.value.length === 0) {
     return ''
@@ -109,7 +120,6 @@ const generatedSql = computed(() => {
   const cols = selectedColumns.value.map(c => `\`${c}\``).join(', ')
   let sql = `SELECT ${cols}\nFROM \`${selectedTable.value}\``
   
-  // WHERE 条件
   const validConditions = whereConditions.value.filter(w => w.field && w.value)
   if (validConditions.length > 0) {
     const whereStr = validConditions.map(w => {
@@ -118,7 +128,6 @@ const generatedSql = computed(() => {
     sql += `\nWHERE ${whereStr}`
   }
   
-  // LIMIT
   if (limitValue.value > 0) {
     sql += `\nLIMIT ${limitValue.value}`
   }
@@ -126,7 +135,7 @@ const generatedSql = computed(() => {
   return sql
 })
 
-// 从 SQL 中提取参数名
+// 提取参数名
 const extractedParams = computed(() => {
   const params = new Set()
   const regex = /\{([^}]+)\}/g
@@ -158,6 +167,7 @@ function handleClose() {
   whereConditions.value = []
   limitValue.value = 100
   error.value = ''
+  tableSearchQuery.value = ''
   emit('close')
 }
 
@@ -170,123 +180,143 @@ watch(() => props.visible, (newVal) => {
 </script>
 
 <template>
-  <div v-if="visible" class="dialog-overlay" @click.self="handleClose">
-    <div class="dialog-content sql-import-dialog">
-      <div class="dialog-header">
-        <span>导入 SQL</span>
-        <button class="close-btn" @click="handleClose">×</button>
-      </div>
-      
-      <div class="dialog-body">
-        <div v-if="error" class="error-message">{{ error }}</div>
+  <Teleport to="body">
+    <div v-if="visible" class="dialog-overlay" @click.self="handleClose">
+      <div class="dialog-content sql-import-dialog">
+        <div class="dialog-header">
+          <span>导入 SQL</span>
+          <button class="close-btn" @click="handleClose">×</button>
+        </div>
         
-        <!-- 表选择 -->
-        <div class="form-section">
-          <div class="section-title">选择表</div>
-          <div v-if="loading && !tableList.length" class="loading">加载中...</div>
-          <div v-else-if="tableList.length === 0" class="empty-hint">暂无可用表</div>
-          <div v-else class="table-list">
-            <div
-              v-for="table in tableList"
-              :key="table.TABLE_NAME"
-              class="table-item"
-              :class="{ selected: selectedTable === table.TABLE_NAME }"
-              @click="onTableSelect(table.TABLE_NAME)"
-            >
-              <span class="table-name">{{ table.TABLE_NAME }}</span>
-              <span class="table-comment">{{ table.TABLE_COMMENT || '' }}</span>
+        <div class="dialog-body">
+          <div v-if="error" class="error-message">{{ error }}</div>
+          
+          <!-- 表选择 -->
+          <div class="form-section">
+            <div class="section-title">
+              <span>选择表</span>
+              <span v-if="tableList.length > 0" class="table-count">({{ filteredTableList.length }}/{{ tableList.length }})</span>
+            </div>
+            <div v-if="loading && !tableList.length" class="loading">加载中...</div>
+            <div v-else-if="tableList.length === 0" class="empty-hint">暂无可用表，请先配置数据库连接</div>
+            <template v-else>
+              <div class="table-search">
+                <input
+                  v-model="tableSearchQuery"
+                  type="text"
+                  placeholder="搜索表名或备注..."
+                  class="search-input"
+                />
+                <button class="refresh-btn" @click="loadTableList" title="刷新">⟳</button>
+              </div>
+              <div class="table-list">
+                <div
+                  v-for="table in filteredTableList"
+                  :key="table.TABLE_NAME"
+                  class="table-item"
+                  :class="{ selected: selectedTable === table.TABLE_NAME }"
+                  @click="onTableSelect(table.TABLE_NAME)"
+                >
+                  <span class="table-name">{{ table.TABLE_NAME }}</span>
+                  <span class="table-comment">{{ table.TABLE_COMMENT || '' }}</span>
+                </div>
+                <div v-if="filteredTableList.length === 0 && tableSearchQuery" class="empty-hint small">
+                  未找到匹配 "{{ tableSearchQuery }}" 的表
+                </div>
+              </div>
+            </template>
+          </div>
+          
+          <!-- 字段选择 -->
+          <div v-if="selectedTable" class="form-section">
+            <div class="section-title">
+              <span>选择字段</span>
+              <div class="column-actions">
+                <button class="link-btn" @click="selectAll">全选</button>
+                <button class="link-btn" @click="deselectAll">全不选</button>
+              </div>
+            </div>
+            <div class="column-list">
+              <label
+                v-for="col in tableColumns"
+                :key="col.COLUMN_NAME"
+                class="column-item"
+                :class="{ selected: selectedColumns.includes(col.COLUMN_NAME) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="selectedColumns.includes(col.COLUMN_NAME)"
+                  @change="toggleColumn(col.COLUMN_NAME)"
+                />
+                <span class="col-name">{{ col.COLUMN_NAME }}</span>
+                <span class="col-type">{{ col.DATA_TYPE }}</span>
+                <span v-if="col.COLUMN_KEY === 'PRI'" class="col-key">PK</span>
+                <span class="col-comment">{{ col.COLUMN_COMMENT || '' }}</span>
+              </label>
             </div>
           </div>
-        </div>
-        
-        <!-- 字段选择 -->
-        <div v-if="selectedTable" class="form-section">
-          <div class="section-title">
-            <span>选择字段</span>
-            <button class="link-btn" @click="toggleSelectAll">
-              {{ selectedColumns.length === tableColumns.length ? '取消全选' : '全选' }}
-            </button>
-          </div>
-          <div class="column-list">
-            <label
-              v-for="col in tableColumns"
-              :key="col.COLUMN_NAME"
-              class="column-item"
-              :class="{ selected: selectedColumns.includes(col.COLUMN_NAME) }"
-            >
-              <input
-                type="checkbox"
-                :checked="selectedColumns.includes(col.COLUMN_NAME)"
-                @change="toggleColumn(col.COLUMN_NAME)"
-              />
-              <span class="col-name">{{ col.COLUMN_NAME }}</span>
-              <span class="col-type">{{ col.DATA_TYPE }}</span>
-              <span v-if="col.COLUMN_KEY === 'PRI'" class="col-key">PK</span>
-              <span class="col-comment">{{ col.COLUMN_COMMENT || '' }}</span>
-            </label>
-          </div>
-        </div>
-        
-        <!-- WHERE 条件 -->
-        <div v-if="selectedTable && tableColumns.length > 0" class="form-section">
-          <div class="section-title">
-            <span>WHERE 条件</span>
-            <button class="link-btn" @click="addWhereCondition">+ 添加条件</button>
-          </div>
-          <div v-if="whereConditions.length === 0" class="empty-hint small">暂无条件（SQL 将查询所有数据）</div>
-          <div v-else class="where-list">
-            <div v-for="(cond, index) in whereConditions" :key="index" class="where-item">
-              <select v-model="cond.field" class="where-field">
-                <option v-for="col in tableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
-                  {{ col.COLUMN_NAME }}
-                </option>
-              </select>
-              <select v-model="cond.operator" class="where-operator">
-                <option value="=">=</option>
-                <option value="<>"><></option>
-                <option value=">">></option>
-                <option value="<"><</option>
-                <option value=">=">>=</option>
-                <option value="<="><=</option>
-                <option value="LIKE">LIKE</option>
-                <option value="IN">IN</option>
-              </select>
-              <input
-                v-model="cond.value"
-                type="text"
-                class="where-value"
-                placeholder="值或 {参数名}"
-              />
-              <button class="remove-btn" @click="removeWhereCondition(index)">×</button>
+          
+          <!-- WHERE 条件 -->
+          <div v-if="selectedTable && tableColumns.length > 0" class="form-section">
+            <div class="section-title">
+              <span>WHERE 条件</span>
+              <button class="link-btn" @click="addWhereCondition">+ 添加条件</button>
+            </div>
+            <div v-if="whereConditions.length === 0" class="empty-hint small">暂无条件（SQL 将查询所有数据）</div>
+            <div v-else class="where-list">
+              <div v-for="(cond, index) in whereConditions" :key="index" class="where-item">
+                <select v-model="cond.field" class="where-field">
+                  <option v-for="col in tableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
+                    {{ col.COLUMN_NAME }}
+                  </option>
+                </select>
+                <select v-model="cond.operator" class="where-operator">
+                  <option value="=">=</option>
+                  <option value="<>"><></option>
+                  <option value=">">></option>
+                  <option value="<"><</option>
+                  <option value=">=">>=</option>
+                  <option value="<="><=</option>
+                  <option value="LIKE">LIKE</option>
+                  <option value="IN">IN</option>
+                </select>
+                <input
+                  v-model="cond.value"
+                  type="text"
+                  class="where-value"
+                  placeholder="值或 {参数名}"
+                />
+                <button class="remove-btn" @click="removeWhereCondition(index)">×</button>
+              </div>
             </div>
           </div>
+          
+          <!-- LIMIT -->
+          <div v-if="selectedTable" class="form-section">
+            <div class="section-title">LIMIT</div>
+            <input v-model.number="limitValue" type="number" class="limit-input" min="1" max="10000" />
+          </div>
+          
+          <!-- SQL 预览 -->
+          <div v-if="generatedSql" class="form-section">
+            <div class="section-title">生成的 SQL 预览</div>
+            <pre class="sql-preview">{{ generatedSql }}</pre>
+          </div>
         </div>
         
-        <!-- LIMIT -->
-        <div v-if="selectedTable" class="form-section">
-          <div class="section-title">LIMIT</div>
-          <input v-model.number="limitValue" type="number" class="limit-input" min="1" max="10000" />
+        <div class="dialog-footer">
+          <button class="dialog-btn cancel" @click="handleClose">取消</button>
+          <button 
+            class="dialog-btn confirm" 
+            @click="handleImport"
+            :disabled="!generatedSql"
+          >
+            导入
+          </button>
         </div>
-        
-        <!-- SQL 预览 -->
-        <div v-if="generatedSql" class="form-section">
-          <div class="section-title">生成的 SQL 预览</div>
-          <pre class="sql-preview">{{ generatedSql }}</pre>
-        </div>
-      </div>
-      
-      <div class="dialog-footer">
-        <button class="dialog-btn cancel" @click="handleClose">取消</button>
-        <button 
-          class="dialog-btn confirm" 
-          @click="handleImport"
-          :disabled="!generatedSql"
-        >
-          导入
-        </button>
       </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -300,7 +330,7 @@ watch(() => props.visible, (newVal) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 3000;
+  z-index: 9999;
 }
 
 .sql-import-dialog {
@@ -398,17 +428,10 @@ watch(() => props.visible, (newVal) => {
   align-items: center;
 }
 
-.link-btn {
-  background: none;
-  border: none;
-  color: #4caf50;
-  cursor: pointer;
+.table-count {
   font-size: 12px;
-  padding: 0;
-}
-
-.link-btn:hover {
-  text-decoration: underline;
+  color: #999;
+  font-weight: normal;
 }
 
 .loading, .empty-hint {
@@ -421,6 +444,38 @@ watch(() => props.visible, (newVal) => {
 .empty-hint.small {
   padding: 10px;
   font-size: 12px;
+}
+
+.table-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.search-input {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.search-input:focus {
+  outline: none;
+  border-color: #4caf50;
+}
+
+.refresh-btn {
+  padding: 8px 12px;
+  background: #f5f5f5;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.refresh-btn:hover {
+  background: #e0e0e0;
 }
 
 .table-list {
@@ -437,6 +492,7 @@ watch(() => props.visible, (newVal) => {
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
 }
 
 .table-item:last-child {
@@ -453,13 +509,30 @@ watch(() => props.visible, (newVal) => {
 
 .table-name {
   font-family: monospace;
-  font-size: 13px;
   color: #333;
 }
 
 .table-comment {
-  font-size: 12px;
   color: #999;
+  font-size: 12px;
+}
+
+.column-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  color: #4caf50;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
 }
 
 .column-list {
@@ -561,21 +634,6 @@ watch(() => props.visible, (newVal) => {
   font-family: monospace;
 }
 
-.remove-btn {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: #f44336;
-  color: white;
-  border: none;
-  border-radius: 50%;
-  font-size: 14px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .limit-input {
   width: 100px;
   padding: 6px 10px;
@@ -596,5 +654,20 @@ watch(() => props.visible, (newVal) => {
   overflow-y: auto;
   margin: 0;
   color: #333;
+}
+
+.remove-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: #f44336;
+  color: white;
+  border: none;
+  border-radius: 50%;
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 </style>
