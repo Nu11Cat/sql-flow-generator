@@ -355,7 +355,7 @@ ipcMain.handle('save-db-config', (event, dbConfig) => {
 })
 
 // 处理输入请求 - 显示输入对话框
-ipcMain.handle('show-input-dialog', async (event, { title, defaultValue }) => {
+ipcMain.handle('show-input-dialog', async (event, { title, defaultValue: _defaultValue }) => {
   // 由于 Electron dialog 无法直接获取输入文本，使用 messageBox 模拟
   // 返回结果让渲染进程处理
   const result = await dialog.showMessageBox(mainWindow, {
@@ -406,23 +406,21 @@ function normalizeParamValue(value) {
   return String(value).trim()
 }
 
-// 执行SQL流程
-ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
+// 执行SQL流程的内部逻辑
+async function executeFlowInternal(eventId, params, context) {
   const dbConfig = getDbConfig()
   
   if (!dbConfig) {
     return { success: false, error: '未配置数据库连接信息，请在配置文件中设置 db 配置' }
   }
   
-  // 读取流程配置
   const navConfig = getNavigationConfig()
   let targetEvent = null
   
-  // 查找对应的事件
   for (const cat of navConfig.categories || []) {
-    const event = cat.children?.find(c => c.id === eventId)
-    if (event) {
-      targetEvent = event
+    const evt = cat.children?.find(c => c.id === eventId)
+    if (evt) {
+      targetEvent = evt
       break
     }
   }
@@ -432,11 +430,10 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
   }
   
   let connection = null
-  const stepResults = []
-  const outputFields = {} // 存储上一步的输出字段
+  const stepResults = context?.completedSteps ? [...context.completedSteps] : []
+  const outputFields = context?.outputFields || {}
   
   try {
-    // 创建数据库连接
     connection = await mysql.createConnection({
       host: dbConfig.host,
       port: dbConfig.port || 3306,
@@ -446,27 +443,64 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
       charset: dbConfig.charset || 'utf8mb4'
     })
     
-    // 逐个执行步骤
-    for (const step of targetEvent.steps || []) {
-      // 替换SQL中的参数
+    const steps = targetEvent.steps || []
+    const startIndex = context?.nextStepIndex || 0
+    
+    for (let i = startIndex; i < steps.length; i++) {
+      const step = steps[i]
+      
       let sql = step.sql || ''
       
-      // 替换用户输入的参数（兼容中英文花括号）
+      // 替换用户输入的参数
       for (const [key, value] of Object.entries(params || {})) {
         const safeKey = escapeRegExp(key)
         const normalizedValue = normalizeParamValue(value)
         sql = sql.replace(new RegExp(`\\{${safeKey}\\}|｛${safeKey}｝`, 'g'), normalizedValue)
       }
       
-      // 替换上一步的输出字段
+      // 替换前置步骤的输出字段
       for (const [key, value] of Object.entries(outputFields)) {
         sql = sql.replace(new RegExp(`\\{${key}\\}`, 'g'), value)
+      }
+      
+      // 检查是否需要从前置步骤选择参数
+      const stepParams = step.stepParams || []
+      const paramsNeedSelection = stepParams.filter(p => p.source === 'step')
+      
+      if (paramsNeedSelection.length > 0) {
+        for (const param of paramsNeedSelection) {
+          const sourceStepResult = stepResults.find(r => r.step === param.sourceStep)
+          
+          if (!sourceStepResult || !sourceStepResult.result || sourceStepResult.result.length === 0) {
+            return { success: false, error: `步骤${param.sourceStep}的结果为空，无法提供选择` }
+          }
+          
+          // 获取源步骤的 output_field
+          const sourceStepConfig = targetEvent.steps.find(s => s.step === param.sourceStep)
+          const sourceOutputField = sourceStepConfig?.output_field || ''
+          
+          // 返回需要选择的参数信息
+          return {
+            success: true,
+            needsSelection: true,
+            selectionInfo: {
+              step: step.step,
+              stepIndex: i,
+              paramName: param.name,
+              sourceStep: param.sourceStep,
+              sourceField: param.sourceField || param.name,
+              outputField: sourceOutputField,
+              results: toSerializable(sourceStepResult.result)
+            },
+            completedSteps: toSerializable(stepResults),
+            outputFields: toSerializable(outputFields)
+          }
+        }
       }
       
       // 执行SQL
       const [rows, fields] = await connection.execute(sql)
       
-      // 处理结果，确保可通过 IPC 结构化克隆
       let resultData = rows
       if (Array.isArray(rows) && rows.length > 0 && Array.isArray(step.result_def) && step.result_def.length > 0) {
         resultData = rows.map(row => {
@@ -483,7 +517,6 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
       }
       resultData = toSerializable(resultData ?? [])
       
-      // 根据 result_map 决定下一步
       const stepResult = {
         step: step.step,
         desc: step.desc,
@@ -492,32 +525,25 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
         output_field: step.output_field
       }
       
-      // 如果有 output_field，保存结果
       if (step.output_field && resultData && resultData.length > 0) {
         outputFields[step.output_field] = toSerializable(resultData[0])
       }
       
       stepResults.push(stepResult)
       
-      // 检查 result_map 决定是否继续
+      // 检查 result_map
       if (step.result_map) {
         let shouldContinue = true
         let nextStep = null
         
-        // 根据结果决定分支
         if (resultData && resultData.length > 0) {
-          // 检查 result_map 中的条件
           for (const [key, value] of Object.entries(step.result_map)) {
             if (key === '没有' && resultData.length === 0) {
-              // 没有结果，跳过
               shouldContinue = false
             } else if (key !== '没有' && resultData.length > 0) {
-              // 有结果，使用对应分支
               if (value.next === 'conclusion') {
-                // 到达结论
                 return { success: true, conclusion: value.conclusion || key, stepResults: toSerializable(stepResults) }
               } else {
-                // 跳转到某步骤
                 nextStep = value.next
               }
               break
@@ -525,11 +551,10 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
           }
         }
         
-        // 如果有 nextStep，跳转到该步骤
         if (nextStep !== null) {
-          const targetIndex = targetEvent.steps.findIndex(s => s.step === nextStep)
+          const targetIndex = steps.findIndex(s => s.step === nextStep)
           if (targetIndex >= 0) {
-            // 跳转到目标步骤（需要继续循环）
+            i = targetIndex - 1
           }
         }
         
@@ -537,7 +562,14 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
       }
     }
     
-    return { success: true, stepResults: toSerializable(stepResults) }
+    return { 
+      success: true, 
+      stepResults: toSerializable(stepResults),
+      availableVars: {
+        params: params || {},
+        steps: toSerializable(outputFields)
+      }
+    }
   } catch (error) {
     return { success: false, error: error.message, stepResults: toSerializable(stepResults) }
   } finally {
@@ -545,6 +577,31 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
       await connection.end()
     }
   }
+}
+
+// 执行SQL流程
+ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
+  return executeFlowInternal(eventId, params, null)
+})
+
+// continue-flow: 用户选择后的继续执行
+ipcMain.handle('continue-flow', async (event, { eventId, params, selections }) => {
+  const { selectedRow, completedSteps, outputFields, nextStepIndex, paramName, sourceField } = selections
+  
+  // 构建用户选择的值，确保可以被序列化
+  const userSelections = { ...params }
+  if (selectedRow !== undefined && sourceField) {
+    const rawValue = selectedRow[sourceField]
+    // 处理无法直接克隆的值
+    userSelections[paramName] = toSerializable(rawValue)
+  }
+  
+  // 继续执行
+  return executeFlowInternal(eventId, userSelections, {
+    completedSteps,
+    outputFields,
+    nextStepIndex
+  })
 })
 
 // This method will be called when Electron has finished

@@ -43,12 +43,23 @@ const isRunning = ref(false)
 // 最终结论
 const conclusion = ref('')
 
+// 可用变量
+const availableVars = ref({ params: {}, steps: {} })
+const varsExpanded = ref(true)
+
+// 行选择弹窗
+const showRowSelection = ref(false)
+const rowSelectionInfo = ref(null)
+const selectedRowIndex = ref(0)
+const pendingParams = ref({})
+
 // 监听事件变化，重置参数
 watch(() => props.event, (newEvent) => {
   paramValues.value = {}
   stepResults.value = []
   conclusion.value = ''
   currentStep.value = 0
+  availableVars.value = { params: {}, steps: {} }
   if (newEvent && newEvent.event && newEvent.event.params) {
     newEvent.event.params.forEach(param => {
       paramValues.value[param.name] = ''
@@ -116,43 +127,14 @@ async function executeFlow() {
       Object.entries(JSON.parse(JSON.stringify(paramValues.value || {}))).map(([k, v]) => [k, String(v ?? '').trim()])
     )
 
-
     // 调用后端执行真实SQL
     const result = await window.api.executeFlow({
       eventId: props.event.event.id,
       params: plainParams
     })
 
-    
-    if (result.success) {
-      // 显示步骤结果
-      if (result.stepResults) {
-        for (const sr of result.stepResults) {
-          stepResults.value.push({
-            step: sr.step,
-            desc: sr.desc,
-            sql: sr.sql,
-            result: sr.result,
-            status: 'success'
-          })
-          currentStep.value = sr.step
-        }
-      }
-      
-      // 显示结论
-      if (result.conclusion) {
-        conclusion.value = result.conclusion
-      }
-    } else {
-      // 显示错误
-      stepResults.value.push({
-        step: currentStep.value || 1,
-        desc: '执行失败',
-        sql: '',
-        result: result.error || '未知错误',
-        status: 'error'
-      })
-    }
+    // 处理执行结果
+    await handleExecuteResult(result, plainParams)
   } catch (error) {
     stepResults.value.push({
       step: currentStep.value || 1,
@@ -166,11 +148,253 @@ async function executeFlow() {
   }
 }
 
+// 处理执行结果（包括需要选择的情况）
+async function handleExecuteResult(result, params) {
+  if (result.needsSelection) {
+    // 需要用户选择一行
+    pendingParams.value = params
+    rowSelectionInfo.value = result.selectionInfo
+    selectedRowIndex.value = 0
+    showRowSelection.value = true
+    isRunning.value = false
+    return
+  }
+  
+  if (result.success) {
+    // 显示步骤结果
+    if (result.stepResults) {
+      for (const sr of result.stepResults) {
+        stepResults.value.push({
+          step: sr.step,
+          desc: sr.desc,
+          sql: sr.sql,
+          result: sr.result,
+          status: 'success'
+        })
+        currentStep.value = sr.step
+      }
+    }
+    
+    // 显示结论
+    if (result.conclusion) {
+      conclusion.value = result.conclusion
+    }
+    
+    // 保存可用变量
+    if (result.availableVars) {
+      availableVars.value = result.availableVars
+    }
+  } else {
+    // 显示错误
+    stepResults.value.push({
+      step: currentStep.value || 1,
+      desc: '执行失败',
+      sql: '',
+      result: result.error || '未知错误',
+      status: 'error'
+    })
+  }
+  
+  isRunning.value = false
+}
+
+// 确认行选择，继续执行
+async function confirmRowSelection() {
+  if (!rowSelectionInfo.value) return
+  
+  const selection = rowSelectionInfo.value
+  const selectedRow = selection.results[selectedRowIndex.value]
+  
+  showRowSelection.value = false
+  isRunning.value = true
+  
+  try {
+    const result = await window.api.continueFlow({
+      eventId: props.event.event.id,
+      params: pendingParams.value,
+      selections: {
+        selectedRow: selectedRow,
+        selectedIndex: selectedRowIndex.value,
+        completedSteps: rowSelectionInfo.value.completedSteps,
+        outputFields: rowSelectionInfo.value.outputFields,
+        nextStepIndex: selection.stepIndex + 1,
+        paramName: selection.paramName,
+        sourceField: selection.sourceField
+      }
+    })
+    
+    await handleExecuteResult(result, pendingParams.value)
+  } catch (error) {
+    stepResults.value.push({
+      step: currentStep.value || 1,
+      desc: '执行失败',
+      sql: '',
+      result: error.message,
+      status: 'error'
+    })
+    isRunning.value = false
+  }
+}
+
+// 取消行选择
+function cancelRowSelection() {
+  showRowSelection.value = false
+  rowSelectionInfo.value = null
+  isRunning.value = false
+}
+
 // 重置
 function resetFlow() {
   stepResults.value = []
   conclusion.value = ''
   currentStep.value = 0
+  availableVars.value = { params: {}, steps: {} }
+}
+
+// 获取用户输入参数列表
+function getUserInputVars() {
+  const vars = []
+  for (const [key, value] of Object.entries(availableVars.value.params || {})) {
+    vars.push({ name: key, value: value, source: 'user' })
+  }
+  return vars
+}
+
+// 获取步骤输出变量列表
+function getStepOutputVars() {
+  const vars = []
+  for (const [key, value] of Object.entries(availableVars.value.steps || {})) {
+    vars.push({ name: key, value: value, source: 'step' })
+  }
+  return vars
+}
+
+// 格式化变量值显示
+function formatVarValue(value) {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value === 'object') {
+    const str = JSON.stringify(value)
+    return str.length > 100 ? str.substring(0, 100) + '...' : str
+  }
+  return String(value)
+}
+
+// 获取变量的数据预览（用于步骤输出）
+function getVarPreview(value) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]'
+    const preview = value.slice(0, 2).map(item => {
+      if (typeof item === 'object') return JSON.stringify(item)
+      return String(item)
+    })
+    return value.length > 2 ? `[${preview.join(', ')}, ...]` : `[${preview.join(', ')}]`
+  }
+  if (typeof value === 'object' && value !== null) {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
+// 获取当前步骤之前的所有步骤
+function getPreviousSteps(currentStepNum) {
+  if (!props.event?.event?.steps) return []
+  return props.event.event.steps.filter(s => s.step < currentStepNum)
+}
+
+// 获取用户输入参数（用于点击插入）
+function getParamVars(currentStepNum) {
+  if (!props.event?.event?.params) return []
+  return props.event.event.params.map(p => ({
+    name: p.name,
+    type: 'param'
+  }))
+}
+
+// 获取前序步骤的输出字段（用于点击插入）
+function getStepFields(currentStepNum) {
+  const fields = []
+  for (const step of getPreviousSteps(currentStepNum)) {
+    const resultDef = step.result_def || []
+    for (const field of resultDef) {
+      const colName = typeof field === 'string' ? field : (field?.code || field?.name)
+      if (colName) {
+        fields.push({
+          name: colName,
+          type: 'step',
+          step: step.step
+        })
+      }
+    }
+  }
+  return fields
+}
+
+// 在 textarea 光标位置插入文本
+function insertTextIntoSql(text) {
+  const textarea = document.querySelector('.sql-textarea')
+  if (!textarea) return
+
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  const currentValue = dialogData.value.sql || ''
+
+  dialogData.value.sql = currentValue.substring(0, start) + text + currentValue.substring(end)
+
+  nextTick(() => {
+    textarea.selectionStart = textarea.selectionEnd = start + text.length
+    textarea.focus()
+  })
+}
+
+// 获取前置步骤列表（用于参数配置）
+function getPreviousStepsForConfig(currentStepNum) {
+  if (!props.event?.event?.steps) return []
+  return props.event.event.steps.filter(s => s.step < currentStepNum)
+}
+
+// 获取前置步骤的 output_field（用于参数配置）
+function getSourceStepOutputField(sourceStepNum) {
+  const step = props.event?.event?.steps?.find(s => s.step === sourceStepNum)
+  return step?.output_field || ''
+}
+
+// 添加步骤参数
+function addStepParam() {
+  if (!dialogData.value.stepParams) {
+    dialogData.value.stepParams = []
+  }
+  dialogData.value.stepParams.push({
+    name: '',
+    source: 'user',
+    sourceStep: null,
+    sourceField: ''
+  })
+}
+
+// 删除步骤参数
+function removeStepParam(index) {
+  if (dialogData.value.stepParams) {
+    dialogData.value.stepParams.splice(index, 1)
+  }
+}
+
+// 更新步骤参数来源
+function updateStepParamSource(index, source) {
+  if (dialogData.value.stepParams && dialogData.value.stepParams[index]) {
+    dialogData.value.stepParams[index].source = source
+    if (source === 'user') {
+      dialogData.value.stepParams[index].sourceStep = null
+      dialogData.value.stepParams[index].sourceField = ''
+    }
+  }
+}
+
+// 更新步骤参数来源步骤
+function updateStepParamSourceStep(index, sourceStep) {
+  if (dialogData.value.stepParams && dialogData.value.stepParams[index]) {
+    dialogData.value.stepParams[index].sourceStep = sourceStep
+    dialogData.value.stepParams[index].sourceField = ''
+  }
 }
 
 function getResultRows(result) {
@@ -243,14 +467,22 @@ function openAddStepDialog() {
   dialogType.value = 'add-step'
   dialogTitle.value = '添加步骤'
   const nextStepNum = (props.event.event.steps?.length || 0) + 1
-  dialogData.value = { step: nextStepNum, desc: '新步骤', sql: 'SELECT * FROM table_name WHERE id = 1' }
+  dialogData.value = { 
+    step: nextStepNum, 
+    desc: '新步骤', 
+    sql: 'SELECT * FROM table_name WHERE id = 1',
+    stepParams: []
+  }
   showDialog.value = true
 }
 
 function openEditStepDialog(step) {
   dialogType.value = 'edit-step'
   dialogTitle.value = '编辑步骤'
-  dialogData.value = { ...step }
+  dialogData.value = { 
+    ...step,
+    stepParams: step.stepParams || []
+  }
   showDialog.value = true
 }
 
@@ -305,6 +537,48 @@ function saveEvent() {
 
 <template>
   <div class="content-panel">
+    <!-- 行选择弹窗 -->
+    <div v-if="showRowSelection" class="dialog-overlay" @click="cancelRowSelection">
+      <div class="dialog-content row-selection-dialog" @click.stop>
+        <div class="dialog-header">
+          选择参数值 - {{ rowSelectionInfo?.paramName }}
+        </div>
+        <div class="dialog-body">
+          <p class="selection-hint">
+            步骤{{ rowSelectionInfo?.sourceStep }}返回了 {{ rowSelectionInfo?.results?.length || 0 }} 行，请选择 {{ rowSelectionInfo?.paramName }} 的值：
+          </p>
+          <div class="selection-table-wrapper">
+            <table class="selection-table">
+              <thead>
+                <tr>
+                  <th class="row-num">#</th>
+                  <th v-for="col in getResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ col }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(row, index) in (rowSelectionInfo?.results || [])"
+                  :key="index"
+                  :class="{ selected: index === selectedRowIndex }"
+                  @click="selectedRowIndex = index"
+                >
+                  <td class="row-num">{{ index + 1 }}</td>
+                  <td v-for="col in getResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ row[col] }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="selection-preview">
+            选中行 {{ rowSelectionInfo?.sourceField }} = {{ rowSelectionInfo?.results?.[selectedRowIndex]?.[rowSelectionInfo?.sourceField] }}
+          </div>
+        </div>
+        <div class="dialog-footer">
+          <button class="dialog-btn cancel" @click="cancelRowSelection">取消</button>
+          <button class="dialog-btn confirm" @click="confirmRowSelection">确定</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 对话框 -->
     <div v-if="showDialog" class="dialog-overlay" @click="cancelDialog">
       <div class="dialog-content" @click.stop>
@@ -346,7 +620,78 @@ function saveEvent() {
             </div>
             <div class="form-group">
               <label>SQL语句</label>
-              <textarea v-model="dialogData.sql" rows="5" placeholder="SELECT * FROM table WHERE condition = '{param}'"></textarea>
+              <textarea v-model="dialogData.sql" class="sql-textarea" rows="5" placeholder="SELECT * FROM table WHERE condition = '{param}'"></textarea>
+            </div>
+            <div v-if="getParamVars(dialogData.step || 0).length > 0 || getStepFields(dialogData.step || 0).length > 0" class="clickable-vars-panel">
+              <div class="clickable-vars-title">可用变量（点击插入）</div>
+              <div class="clickable-vars-content">
+                <div v-if="getParamVars(dialogData.step || 0).length > 0" class="clickable-vars-group">
+                  <span class="clickable-vars-group-title">用户输入参数：</span>
+                  <span
+                    v-for="v in getParamVars(dialogData.step || 0)"
+                    :key="v.name"
+                    class="clickable-var param-var"
+                    @click="insertTextIntoSql('{' + v.name + '}')"
+                  >{ {{ v.name }} }</span>
+                </div>
+                <div v-if="getStepFields(dialogData.step || 0).length > 0" class="clickable-vars-group">
+                  <span class="clickable-vars-group-title">步骤输出字段：</span>
+                  <span
+                    v-for="v in getStepFields(dialogData.step || 0)"
+                    :key="v.step + '-' + v.name"
+                    class="clickable-var step-var"
+                    @click="insertTextIntoSql('{' + v.name + '}')"
+                  >{ {{ v.name }} }</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 步骤参数配置 -->
+            <div class="step-params-panel">
+              <div class="step-params-header">
+                <span class="step-params-title">参数配置</span>
+                <button type="button" class="add-param-btn" @click="addStepParam">+ 添加参数</button>
+              </div>
+              <div v-if="!dialogData.stepParams || dialogData.stepParams.length === 0" class="step-params-hint">
+                点击"添加参数"配置步骤需要的参数来源
+              </div>
+              <div v-else class="step-params-list">
+                <div v-for="(param, index) in dialogData.stepParams" :key="index" class="step-param-item">
+                  <input
+                    v-model="param.name"
+                    type="text"
+                    class="step-param-name"
+                    placeholder="参数名"
+                  />
+                  <select
+                    v-model="param.source"
+                    class="step-param-source"
+                    @change="updateStepParamSource(index, param.source)"
+                  >
+                    <option value="user">用户填写</option>
+                    <option value="step">从步骤选择</option>
+                  </select>
+                  <select
+                    v-if="param.source === 'step'"
+                    v-model="param.sourceStep"
+                    class="step-param-source-step"
+                    @change="updateStepParamSourceStep(index, param.sourceStep)"
+                  >
+                    <option :value="null">选择步骤</option>
+                    <option
+                      v-for="step in getPreviousStepsForConfig(dialogData.step || 0)"
+                      :key="step.step"
+                      :value="step.step"
+                    >
+                      步骤{{ step.step }} - {{ step.desc }}
+                    </option>
+                  </select>
+                  <span v-if="param.source === 'step' && param.sourceStep" class="step-param-target">
+                    → 取 output_field: { {{ getSourceStepOutputField(param.sourceStep) }} }
+                  </span>
+                  <button type="button" class="remove-param-btn" @click="removeStepParam(index)">×</button>
+                </div>
+              </div>
             </div>
           </template>
         </div>
@@ -443,6 +788,32 @@ function saveEvent() {
       <div v-if="conclusion" class="conclusion-section">
         <h3>结论</h3>
         <div class="conclusion-content">{{ conclusion }}</div>
+      </div>
+      
+      <!-- 可用变量面板 -->
+      <div v-if="stepResults.length > 0 && (getUserInputVars().length > 0 || getStepOutputVars().length > 0)" class="vars-section">
+        <h3 @click="varsExpanded = !varsExpanded" class="vars-header">
+          <span class="vars-toggle">{{ varsExpanded ? '▼' : '▶' }}</span>
+          可用变量
+        </h3>
+        <div v-if="varsExpanded" class="vars-content">
+          <!-- 用户输入参数 -->
+          <div v-if="getUserInputVars().length > 0" class="vars-group">
+            <div class="vars-group-title">用户输入参数</div>
+            <div v-for="v in getUserInputVars()" :key="v.name" class="var-item">
+              <span class="var-name">{ {{ v.name }} }</span>
+              <span class="var-value">= {{ v.value }}</span>
+            </div>
+          </div>
+          <!-- 步骤输出变量 -->
+          <div v-if="getStepOutputVars().length > 0" class="vars-group">
+            <div class="vars-group-title">步骤输出变量</div>
+            <div v-for="v in getStepOutputVars()" :key="v.name" class="var-item">
+              <span class="var-name">{ {{ v.name }} }</span>
+              <span class="var-value">= {{ getVarPreview(v.value) }}</span>
+            </div>
+          </div>
+        </div>
       </div>
       
       <!-- 执行结果 -->
@@ -819,6 +1190,73 @@ function saveEvent() {
   font-weight: bold;
 }
 
+/* 可用变量面板 */
+.vars-section {
+  margin-top: 20px;
+  padding: 15px;
+  background: #f5f5f5;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
+.vars-header {
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #666;
+  margin: 0;
+}
+
+.vars-toggle {
+  font-size: 12px;
+  color: #999;
+}
+
+.vars-content {
+  margin-top: 12px;
+}
+
+.vars-group {
+  margin-bottom: 12px;
+}
+
+.vars-group:last-child {
+  margin-bottom: 0;
+}
+
+.vars-group-title {
+  font-size: 12px;
+  color: #999;
+  margin-bottom: 8px;
+  font-weight: bold;
+}
+
+.var-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.var-name {
+  color: #4caf50;
+  font-family: monospace;
+  background: #e8f5e9;
+  padding: 2px 6px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.var-value {
+  color: #666;
+  word-break: break-all;
+  font-family: monospace;
+}
+
 .placeholder {
   color: #999;
   text-align: center;
@@ -921,5 +1359,246 @@ function saveEvent() {
 
 .dialog-btn.cancel:hover {
   background: #e5e5e5;
+}
+
+/* 点击插入变量面板 */
+.clickable-vars-panel {
+  margin-top: 12px;
+  padding: 10px;
+  background: #f0f7ff;
+  border: 1px solid #d0e8ff;
+  border-radius: 4px;
+}
+
+.clickable-vars-title {
+  font-size: 12px;
+  color: #666;
+  margin-bottom: 8px;
+  font-weight: bold;
+}
+
+.clickable-vars-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clickable-vars-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.clickable-vars-group-title {
+  font-size: 11px;
+  color: #999;
+  margin-right: 4px;
+}
+
+.clickable-var {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: monospace;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.clickable-var.param-var {
+  background: #4caf50;
+  color: white;
+}
+
+.clickable-var.param-var:hover {
+  background: #45a049;
+}
+
+.clickable-var.step-var {
+  background: #2196f3;
+  color: white;
+}
+
+.clickable-var.step-var:hover {
+  background: #1976d2;
+}
+
+.sql-textarea {
+  font-family: monospace;
+}
+
+/* 行选择弹窗 */
+.row-selection-dialog {
+  width: 600px;
+  max-width: 90vw;
+}
+
+.selection-hint {
+  margin: 0 0 15px 0;
+  font-size: 14px;
+  color: #666;
+}
+
+.selection-table-wrapper {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  margin-bottom: 15px;
+}
+
+.selection-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.selection-table th,
+.selection-table td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.selection-table th {
+  background: #f5f5f5;
+  font-weight: bold;
+  position: sticky;
+  top: 0;
+}
+
+.selection-table .row-num {
+  width: 40px;
+  text-align: center;
+  color: #999;
+  background: #fafafa;
+}
+
+.selection-table tbody tr {
+  cursor: pointer;
+}
+
+.selection-table tbody tr:hover {
+  background: #f0f7ff;
+}
+
+.selection-table tbody tr.selected {
+  background: #e3f2fd;
+}
+
+.selection-preview {
+  padding: 10px;
+  background: #f5f5f5;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #333;
+  font-family: monospace;
+}
+
+/* 步骤参数配置 */
+.step-params-panel {
+  margin-top: 15px;
+  padding: 12px;
+  background: #fff8e1;
+  border: 1px solid #ffe082;
+  border-radius: 4px;
+}
+
+.step-params-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.step-params-title {
+  font-size: 13px;
+  font-weight: bold;
+  color: #666;
+}
+
+.add-param-btn {
+  padding: 4px 12px;
+  background: #ff9800;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.add-param-btn:hover {
+  background: #f57c00;
+}
+
+.step-params-hint {
+  font-size: 12px;
+  color: #999;
+  text-align: center;
+  padding: 10px;
+}
+
+.step-params-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.step-param-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.step-param-name {
+  width: 120px;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.step-param-source {
+  width: 100px;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.step-param-source-step {
+  width: 150px;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.step-param-target {
+  font-size: 12px;
+  color: #4caf50;
+  font-family: monospace;
+}
+
+.remove-param-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: #f44336;
+  color: white;
+  border: none;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remove-param-btn:hover {
+  background: #d32f2f;
 }
 </style>

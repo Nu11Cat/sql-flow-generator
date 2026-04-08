@@ -14,6 +14,7 @@ const api = {
   showInputDialog: (options) => ipcRenderer.invoke('show-input-dialog', options),
   showConfirmDialog: (options) => ipcRenderer.invoke('show-confirm-dialog', options),
   executeFlow: (data) => ipcRenderer.invoke('execute-flow', data),
+  continueFlow: (data) => ipcRenderer.invoke('continue-flow', data),
   getDbConfig: () => ipcRenderer.invoke('get-db-config'),
   saveDbConfig: (dbConfig) => ipcRenderer.invoke('save-db-config', dbConfig),
   getConfigPath: () => ipcRenderer.invoke('get-config-path')
