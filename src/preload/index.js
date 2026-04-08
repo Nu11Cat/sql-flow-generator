@@ -17,7 +17,9 @@ const api = {
   continueFlow: (data) => ipcRenderer.invoke('continue-flow', data),
   getDbConfig: () => ipcRenderer.invoke('get-db-config'),
   saveDbConfig: (dbConfig) => ipcRenderer.invoke('save-db-config', dbConfig),
-  getConfigPath: () => ipcRenderer.invoke('get-config-path')
+  getConfigPath: () => ipcRenderer.invoke('get-config-path'),
+  getTableList: () => ipcRenderer.invoke('get-table-list'),
+  getTableColumns: (tableName) => ipcRenderer.invoke('get-table-columns', { tableName })
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

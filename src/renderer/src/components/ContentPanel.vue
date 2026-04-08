@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch, computed, nextTick } from 'vue'
+import SqlImportDialog from './SqlImportDialog.vue'
 
 
 const emit = defineEmits(['update-event'])
@@ -53,6 +54,9 @@ const rowSelectionInfo = ref(null)
 const selectedRowIndex = ref(0)
 const pendingParams = ref({})
 const pendingExecutionContext = ref({ completedSteps: [], outputFields: {} })
+
+// SQL 导入弹窗
+const showSqlImport = ref(false)
 
 // 监听事件变化，重置参数
 watch(() => props.event, (newEvent) => {
@@ -250,6 +254,42 @@ function cancelRowSelection() {
   rowSelectionInfo.value = null
   pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
   isRunning.value = false
+}
+
+// 打开 SQL 导入弹窗
+function openSqlImport() {
+  showSqlImport.value = true
+}
+
+// SQL 导入完成
+function handleSqlImport(data) {
+  if (data) {
+    // 设置 SQL
+    dialogData.value.sql = data.sql
+    
+    // 自动添加缺失的参数
+    if (data.params && props.event && props.event.event) {
+      const existingParams = props.event.event.params || []
+      const existingNames = existingParams.map(p => p.name)
+      
+      data.params.forEach(paramName => {
+        if (!existingNames.includes(paramName)) {
+          existingParams.push({
+            name: paramName,
+            desc: paramName,
+            required: true
+          })
+        }
+      })
+      
+      // 通知父组件更新参数
+      emit('update-event', {
+        params: existingParams,
+        steps: props.event.event.steps
+      })
+    }
+  }
+  showSqlImport.value = false
 }
 
 // 重置
@@ -589,6 +629,13 @@ function saveEvent() {
       </div>
     </div>
 
+    <!-- SQL 导入对话框 -->
+    <SqlImportDialog
+      :visible="showSqlImport"
+      @close="showSqlImport = false"
+      @import="handleSqlImport"
+    />
+
     <!-- 对话框 -->
     <div v-if="showDialog" class="dialog-overlay" @click="cancelDialog">
       <div class="dialog-content" @click.stop>
@@ -631,6 +678,11 @@ function saveEvent() {
             <div class="form-group">
               <label>SQL语句</label>
               <textarea v-model="dialogData.sql" class="sql-textarea" rows="5" placeholder="SELECT * FROM table WHERE condition = '{param}'"></textarea>
+            </div>
+            <div class="sql-import-row">
+              <button type="button" class="import-sql-btn" @click="openSqlImport">
+                + 导入 SQL
+              </button>
             </div>
             <div v-if="getParamVars(dialogData.step || 0).length > 0 || getStepFields(dialogData.step || 0).length > 0" class="clickable-vars-panel">
               <div class="clickable-vars-title">可用变量（点击插入）</div>
@@ -1373,6 +1425,26 @@ function saveEvent() {
 
 .dialog-btn.cancel:hover {
   background: #e5e5e5;
+}
+
+/* SQL 导入按钮 */
+.sql-import-row {
+  margin-top: 8px;
+  text-align: right;
+}
+
+.import-sql-btn {
+  padding: 6px 16px;
+  background: #2196f3;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.import-sql-btn:hover {
+  background: #1976d2;
 }
 
 /* 点击插入变量面板 */

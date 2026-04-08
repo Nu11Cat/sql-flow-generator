@@ -382,6 +382,67 @@ ipcMain.handle('show-confirm-dialog', async (event, { message }) => {
   return result.response === 0
 })
 
+// 获取数据库表列表
+ipcMain.handle('get-table-list', async () => {
+  const dbConfig = getDbConfig()
+  if (!dbConfig) {
+    return { success: false, error: '未配置数据库连接' }
+  }
+  
+  let connection = null
+  try {
+    connection = await mysql.createConnection({
+      host: dbConfig.host,
+      port: dbConfig.port || 3306,
+      user: dbConfig.user,
+      password: dbConfig.password,
+      database: dbConfig.database,
+      charset: dbConfig.charset || 'utf8mb4'
+    })
+    
+    const [rows] = await connection.execute(
+      "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"
+    )
+    
+    return { success: true, tables: toSerializable(rows) }
+  } catch (error) {
+    return { success: false, error: error.message }
+  } finally {
+    if (connection) await connection.end()
+  }
+})
+
+// 获取表的字段列表
+ipcMain.handle('get-table-columns', async (event, { tableName }) => {
+  const dbConfig = getDbConfig()
+  if (!dbConfig) {
+    return { success: false, error: '未配置数据库连接' }
+  }
+  
+  let connection = null
+  try {
+    connection = await mysql.createConnection({
+      host: dbConfig.host,
+      port: dbConfig.port || 3306,
+      user: dbConfig.user,
+      password: dbConfig.password,
+      database: dbConfig.database,
+      charset: dbConfig.charset || 'utf8mb4'
+    })
+    
+    const [rows] = await connection.execute(
+      "SELECT COLUMN_NAME, DATA_TYPE, COLUMN_COMMENT, COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+      [tableName]
+    )
+    
+    return { success: true, columns: toSerializable(rows) }
+  } catch (error) {
+    return { success: false, error: error.message }
+  } finally {
+    if (connection) await connection.end()
+  }
+})
+
 // 当前激活方案数据库连接配置
 function getDbConfig() {
   const configStore = readConfigStore()
