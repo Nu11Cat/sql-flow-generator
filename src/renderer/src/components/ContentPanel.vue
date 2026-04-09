@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, computed, nextTick } from 'vue'
+import { ref, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import SqlImportDialog from './SqlImportDialog.vue'
 
 
@@ -62,6 +62,10 @@ const showSqlImport = ref(false)
 // 结果查看弹窗（支持多弹窗）
 const resultDialogs = ref([])
 
+// 参数历史
+const paramHistory = ref({})
+const focusedParamName = ref(null)
+
 // 执行日志
 const executionLog = ref([])
 const logExpanded = ref(false)
@@ -80,6 +84,7 @@ watch(() => props.event, (newEvent) => {
       paramValues.value[param.name] = ''
     })
   }
+  loadParamHistory()
 }, { deep: true })
 
 watch(showDialog, (visible) => {
@@ -89,6 +94,24 @@ watch(showDialog, (visible) => {
       dialogFirstInputRef.value?.select?.()
     })
   }
+})
+
+// 全局点击关闭历史下拉
+function handleGlobalClick() {
+  focusedParamName.value = null
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleGlobalClick)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleGlobalClick)
+})
+
+// 弹窗打开时关闭历史下拉
+watch([showDialog, showRowSelection, showSqlImport, resultDialogs], () => {
+  focusedParamName.value = null
 })
 
 // 获取必填参数
@@ -226,6 +249,13 @@ async function handleExecuteResult(result, params) {
     // 保存可用变量
     if (result.availableVars) {
       availableVars.value = result.availableVars
+    }
+    
+    // 保存参数到历史
+    for (const [key, value] of Object.entries(params)) {
+      if (value) {
+        saveParamToHistory(key, value)
+      }
     }
   } else {
     // 显示错误
@@ -490,6 +520,43 @@ function resetFlow() {
   pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
   executionLog.value = []
   logsBeforeSelection.value = []
+}
+
+// 加载参数历史
+async function loadParamHistory() {
+  try {
+    const history = await window.api.getParamHistory()
+    paramHistory.value = history.paramHistories || {}
+  } catch (e) {
+    console.error('加载参数历史失败:', e)
+  }
+}
+
+// 保存参数到历史
+async function saveParamToHistory(paramName, value) {
+  if (!value || !paramName) return
+  try {
+    const history = await window.api.addParamHistory(paramName, value)
+    paramHistory.value = history.paramHistories || {}
+  } catch (e) {
+    console.error('保存参数历史失败:', e)
+  }
+}
+
+// 清除所有参数历史
+async function clearAllParamHistory() {
+  try {
+    await window.api.clearParamHistory()
+    paramHistory.value = {}
+    focusedParamName.value = null
+  } catch (e) {
+    console.error('清除参数历史失败:', e)
+  }
+}
+
+// 获取参数历史列表
+function getParamHistoryList(paramName) {
+  return paramHistory.value[paramName] || []
 }
 
 // 获取用户输入参数列表
@@ -1069,13 +1136,37 @@ function saveEvent() {
               <button class="edit-btn" @click="openEditParamDialog(param)">编辑</button>
               <button class="delete-btn" @click="openDeleteParamDialog(param)">删除</button>
             </div>
-            <input
-              v-else
-              v-model="paramValues[param.name]"
-              type="text"
-              class="param-input"
-              :placeholder="param.desc"
-            />
+            <div v-else class="param-input-wrapper">
+              <input
+                v-model="paramValues[param.name]"
+                type="text"
+                class="param-input"
+                :placeholder="param.desc"
+              />
+              <span 
+                v-if="getParamHistoryList(param.name).length > 0"
+                class="param-history-toggle"
+                @click.stop="focusedParamName = focusedParamName === param.name ? null : param.name"
+              >▾</span>
+              <div 
+                v-if="focusedParamName === param.name && getParamHistoryList(param.name).length > 0" 
+                class="param-history-dropdown"
+                @click.stop
+              >
+                <div class="param-history-header">
+                  <span>历史记录</span>
+                  <button class="clear-history-btn" @click.stop="clearAllParamHistory">清除全部</button>
+                </div>
+                <div 
+                  v-for="(value, index) in getParamHistoryList(param.name)" 
+                  :key="index"
+                  class="param-history-item"
+                  @click="paramValues[param.name] = value; focusedParamName = null"
+                >
+                  {{ value }}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div v-else class="empty-hint">暂无参数</div>
@@ -1353,20 +1444,103 @@ function saveEvent() {
 
 .param-input {
   padding: 8px 12px;
+  padding-right: 30px;
   border: 1px solid #ddd;
   border-radius: 4px;
   font-size: 14px;
   outline: none;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .param-input:focus {
   border-color: #4caf50;
 }
 
+/* 参数历史下拉箭头 */
+.param-history-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
+  color: #999;
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px;
+}
+
+.param-history-toggle:hover {
+  color: #666;
+}
+
 .param-actions {
   display: flex;
   gap: 5px;
   margin-top: 5px;
+}
+
+/* 参数输入框包装器 */
+.param-input-wrapper {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+}
+
+/* 参数历史下拉 */
+.param-history-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 100;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.param-history-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f5f5f5;
+  border-bottom: 1px solid #eee;
+  font-size: 12px;
+  color: #666;
+}
+
+.clear-history-btn {
+  background: none;
+  border: none;
+  color: #f44336;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.clear-history-btn:hover {
+  text-decoration: underline;
+}
+
+.param-history-item {
+  padding: 8px 12px;
+  font-size: 14px;
+  cursor: pointer;
+  border-bottom: 1px solid #f0f0f0;
+  color: #333;
+  font-family: monospace;
+}
+
+.param-history-item:last-child {
+  border-bottom: none;
+}
+
+.param-history-item:hover {
+  background: #e8f5e9;
 }
 
 .edit-btn, .delete-btn {

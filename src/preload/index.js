@@ -19,7 +19,10 @@ const api = {
   saveDbConfig: (dbConfig) => ipcRenderer.invoke('save-db-config', dbConfig),
   getConfigPath: () => ipcRenderer.invoke('get-config-path'),
   getTableList: () => ipcRenderer.invoke('get-table-list'),
-  getTableColumns: (tableName) => ipcRenderer.invoke('get-table-columns', { tableName })
+  getTableColumns: (tableName) => ipcRenderer.invoke('get-table-columns', { tableName }),
+  getParamHistory: () => ipcRenderer.invoke('get-param-history'),
+  addParamHistory: (paramName, value) => ipcRenderer.invoke('add-param-history', { paramName, value }),
+  clearParamHistory: () => ipcRenderer.invoke('clear-param-history')
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

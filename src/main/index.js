@@ -48,6 +48,36 @@ function getConfigPath() {
   return join(dataDir, 'navigation.json')
 }
 
+function getParamHistoryPath() {
+  const dataDir = join(app.getPath('userData'), 'data')
+  if (!existsSync(dataDir)) {
+    mkdirSync(dataDir, { recursive: true })
+  }
+  return join(dataDir, 'param-history.json')
+}
+
+function readParamHistory() {
+  try {
+    const filePath = getParamHistoryPath()
+    if (existsSync(filePath)) {
+      const content = readFileSync(filePath, 'utf-8')
+      return JSON.parse(content)
+    }
+  } catch (e) {
+    console.error('读取参数历史失败:', e)
+  }
+  return { paramHistories: {} }
+}
+
+function writeParamHistory(history) {
+  try {
+    const filePath = getParamHistoryPath()
+    writeFileSync(filePath, JSON.stringify(history, null, 2), 'utf-8')
+  } catch (e) {
+    console.error('保存参数历史失败:', e)
+  }
+}
+
 function createDefaultDbConfig() {
   return { host: '', port: 3306, user: '', password: '', database: '', charset: 'utf8mb4' }
 }
@@ -328,6 +358,40 @@ ipcMain.handle('import-full-config', async () => {
 // 获取配置文件路径
 ipcMain.handle('get-config-path', () => {
   return getConfigPath()
+})
+
+// 获取参数历史
+ipcMain.handle('get-param-history', () => {
+  return readParamHistory()
+})
+
+// 添加参数历史
+ipcMain.handle('add-param-history', (event, { paramName, value }) => {
+  const history = readParamHistory()
+  if (!history.paramHistories) {
+    history.paramHistories = {}
+  }
+  if (!history.paramHistories[paramName]) {
+    history.paramHistories[paramName] = []
+  }
+  const values = history.paramHistories[paramName]
+  const index = values.indexOf(value)
+  if (index !== -1) {
+    values.splice(index, 1)
+  }
+  values.unshift(value)
+  if (values.length > 10) {
+    values.pop()
+  }
+  writeParamHistory(history)
+  return history
+})
+
+// 清除所有参数历史
+ipcMain.handle('clear-param-history', () => {
+  const history = { paramHistories: {} }
+  writeParamHistory(history)
+  return history
 })
 
 // 获取当前激活方案数据库配置
