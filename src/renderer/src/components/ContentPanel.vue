@@ -669,6 +669,17 @@ function formatCell(value) {
   return String(value)
 }
 
+function highlightText(text, search) {
+  if (!search || !text) return formatCell(text)
+  const str = String(text)
+  const regex = new RegExp(`(${escapeRegex(search)})`, 'gi')
+  return str.replace(regex, '<mark>$1</mark>')
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function getEmptyCount(rows, columns) {
   if (!rows.length || !columns.length) return 0
   let count = 0
@@ -877,7 +888,7 @@ function saveEvent() {
                     :key="`${rowIndex}-${col}`"
                     :class="{ 'empty-cell': isEmptyCell(row?.[col]) }"
                   >
-                    {{ formatCell(row?.[col]) }}
+                    <span v-html="highlightText(row?.[col], dialog.search)"></span>
                   </td>
                 </tr>
               </tbody>
@@ -2228,5 +2239,13 @@ function saveEvent() {
 
 .view-result-btn:hover {
   background: #1976d2;
+}
+
+/* 高亮搜索结果 */
+mark {
+  background-color: #ffff00;
+  color: #333;
+  padding: 0 2px;
+  border-radius: 2px;
 }
 </style>
