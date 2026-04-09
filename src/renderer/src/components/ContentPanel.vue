@@ -59,6 +59,9 @@ const logsBeforeSelection = ref([])
 // SQL 导入弹窗
 const showSqlImport = ref(false)
 
+// 结果查看弹窗（支持多弹窗）
+const resultDialogs = ref([])
+
 // 执行日志
 const executionLog = ref([])
 const logExpanded = ref(false)
@@ -288,6 +291,163 @@ function cancelRowSelection() {
   isRunning.value = false
 }
 
+// 打开结果弹窗
+function openResultDialog(stepId) {
+  const result = stepResults.value.find(r => r.step === stepId)
+  if (!result) return
+  
+  // 检查是否已存在
+  const existing = resultDialogs.value.find(d => d.stepId === stepId)
+  if (existing) {
+    existing.visible = true
+    return
+  }
+  
+  // 限制最多3个弹窗
+  if (resultDialogs.value.length >= 3) {
+    resultDialogs.value.shift()
+  }
+  
+  resultDialogs.value.push({
+    stepId: stepId,
+    visible: true,
+    data: result.result || [],
+    search: '',
+    page: 1,
+    pageSize: 100
+  })
+}
+
+// 关闭结果弹窗
+function closeResultDialog(stepId) {
+  const index = resultDialogs.value.findIndex(d => d.stepId === stepId)
+  if (index !== -1) {
+    resultDialogs.value.splice(index, 1)
+  }
+}
+
+// 获取结果弹窗的数据
+function getResultDialogData(stepId) {
+  const dialog = resultDialogs.value.find(d => d.stepId === stepId)
+  if (!dialog) return { data: [], filteredData: [], total: 0, totalPages: 0 }
+  
+  const search = dialog.search.toLowerCase()
+  let filteredData = dialog.data
+  
+  // 搜索过滤
+  if (search) {
+    filteredData = dialog.data.filter(row => {
+      return Object.values(row).some(val => 
+        String(val).toLowerCase().includes(search)
+      )
+    })
+  }
+  
+  // 分页
+  const total = filteredData.length
+  const totalPages = Math.ceil(total / dialog.pageSize)
+  const start = (dialog.page - 1) * dialog.pageSize
+  const pagedData = filteredData.slice(start, start + dialog.pageSize)
+  
+  return { data: pagedData, filteredData, total, totalPages }
+}
+
+// 更新结果弹窗搜索
+function updateResultSearch(stepId, search) {
+  const dialog = resultDialogs.value.find(d => d.stepId === stepId)
+  if (dialog) {
+    dialog.search = search
+    dialog.page = 1
+  }
+}
+
+// 更新结果弹窗页码
+function updateResultPage(stepId, page) {
+  const dialog = resultDialogs.value.find(d => d.stepId === stepId)
+  if (dialog) {
+    dialog.page = page
+  }
+}
+
+// 导出CSV
+function exportCSV(stepId) {
+  const dialog = resultDialogs.value.find(d => d.stepId === stepId)
+  if (!dialog) return
+  
+  const result = stepResults.value.find(r => r.step === stepId)
+  const data = dialog.data
+  if (!data || data.length === 0) return
+  
+  // 生成CSV
+  const headers = Object.keys(data[0])
+  const csvContent = [
+    headers.join(','),
+    ...data.map(row => headers.map(h => {
+      const val = row[h]
+      if (val === null || val === undefined) return ''
+      const str = String(val)
+      // 处理包含逗号、引号、空格的值
+      if (str.includes(',') || str.includes('"') || str.includes(' ') || str.includes('\n')) {
+        return '"' + str.replace(/"/g, '""') + '"'
+      }
+      return str
+    }).join(','))
+  ].join('\n')
+  
+  // 下载
+  const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `步骤${stepId}_结果_${new Date().toISOString().slice(0,10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+// 导出Excel
+async function exportExcel(stepId) {
+  const ExcelJS = window.ExcelJS || (await import('exceljs')).default
+  const dialog = resultDialogs.value.find(d => d.stepId === stepId)
+  if (!dialog) return
+  
+  const data = dialog.data
+  if (!data || data.length === 0) return
+  
+  const workbook = new ExcelJS.Workbook()
+  const worksheet = workbook.addWorksheet('结果')
+  
+  // 添加表头
+  const headers = Object.keys(data[0])
+  worksheet.addRow(headers)
+  
+  // 添加数据
+  data.forEach(row => {
+    worksheet.addRow(headers.map(h => row[h]))
+  })
+  
+  // 导出
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `步骤${stepId}_结果_${new Date().toISOString().slice(0,10)}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+// 检查步骤是否有结果
+function hasResult(stepId) {
+  return stepResults.value.some(r => r.step === stepId && r.result && r.result.length > 0)
+}
+
+// 获取结果的列
+function getResultColumns(stepId) {
+  const result = stepResults.value.find(r => r.step === stepId)
+  if (!result || !result.result || result.result.length === 0) return []
+  return Object.keys(result.result[0])
+}
+
 // 打开 SQL 导入弹窗
 function openSqlImport() {
   showSqlImport.value = true
@@ -482,7 +642,7 @@ function getResultRows(result) {
   return Array.isArray(result?.result) ? result.result : []
 }
 
-function getResultColumns(rows) {
+function extractResultColumns(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return []
   const columns = new Set()
   rows.forEach(row => {
@@ -639,7 +799,7 @@ function saveEvent() {
               <thead>
                 <tr>
                   <th class="row-num">#</th>
-                  <th v-for="col in getResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ col }}</th>
+                  <th v-for="col in extractResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ col }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -650,7 +810,7 @@ function saveEvent() {
                   @click="selectedRowIndex = index"
                 >
                   <td class="row-num">{{ index + 1 }}</td>
-                  <td v-for="col in getResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ row[col] }}</td>
+                  <td v-for="col in extractResultColumns(rowSelectionInfo?.results || [])" :key="col">{{ row[col] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -672,6 +832,79 @@ function saveEvent() {
       @close="showSqlImport = false"
       @import="handleSqlImport"
     />
+
+    <!-- 结果查看弹窗（支持多弹窗） -->
+    <div 
+      v-for="dialog in resultDialogs" 
+      :key="dialog.stepId"
+      class="dialog-overlay result-dialog-overlay"
+      :style="{ zIndex: 9999 + resultDialogs.indexOf(dialog) }"
+      @click.self="closeResultDialog(dialog.stepId)"
+    >
+      <div class="dialog-content result-dialog" :style="{ zIndex: 10000 }">
+        <div class="dialog-header">
+          步骤 {{ dialog.stepId }} 结果查看
+          <button class="dialog-close-btn" @click="closeResultDialog(dialog.stepId)">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="result-dialog-toolbar">
+            <input 
+              type="text" 
+              class="result-search-input"
+              :value="dialog.search"
+              @input="updateResultSearch(dialog.stepId, $event.target.value)"
+              placeholder="搜索..."
+            />
+            <div class="result-dialog-actions">
+              <button class="export-btn" @click="exportCSV(dialog.stepId)">导出 CSV</button>
+              <button class="export-btn excel" @click="exportExcel(dialog.stepId)">导出 Excel</button>
+            </div>
+          </div>
+          <div class="result-dialog-info">
+            共 {{ getResultDialogData(dialog.stepId).total }} 行
+          </div>
+          <div class="result-table-wrapper">
+            <table class="result-table">
+              <thead>
+                <tr>
+                  <th v-for="col in getResultColumns(dialog.stepId)" :key="col">{{ col }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, rowIndex) in getResultDialogData(dialog.stepId).data" :key="rowIndex">
+                  <td 
+                    v-for="col in getResultColumns(dialog.stepId)" 
+                    :key="`${rowIndex}-${col}`"
+                    :class="{ 'empty-cell': isEmptyCell(row?.[col]) }"
+                  >
+                    {{ formatCell(row?.[col]) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="result-pagination" v-if="getResultDialogData(dialog.stepId).totalPages > 1">
+            <button 
+              class="page-btn" 
+              :disabled="dialog.page <= 1"
+              @click="updateResultPage(dialog.stepId, dialog.page - 1)"
+            >
+              上一页
+            </button>
+            <span class="page-info">
+              第 {{ dialog.page }} / {{ getResultDialogData(dialog.stepId).totalPages }} 页
+            </span>
+            <button 
+              class="page-btn" 
+              :disabled="dialog.page >= getResultDialogData(dialog.stepId).totalPages"
+              @click="updateResultPage(dialog.stepId, dialog.page + 1)"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- 对话框 -->
     <div v-if="showDialog" class="dialog-overlay" @click="cancelDialog">
@@ -856,6 +1089,15 @@ function saveEvent() {
                 <button class="edit-btn" @click="openEditStepDialog(step)">编辑</button>
                 <button class="delete-btn" @click="openDeleteStepDialog(step)">删除</button>
               </div>
+              <div class="step-actions" v-else>
+                <button 
+                  v-if="hasResult(step.step)" 
+                  class="view-result-btn" 
+                  @click="openResultDialog(step.step)"
+                >
+                  查看结果
+                </button>
+              </div>
             </div>
             <div class="step-sql">
               <code>{{ step.sql }}</code>
@@ -949,19 +1191,19 @@ function saveEvent() {
             <div class="result-content">
               <template v-if="Array.isArray(result.result)">
                 <div class="result-summary">
-                  共 {{ getResultRows(result).length }} 行，空值 {{ getEmptyCount(getResultRows(result), getResultColumns(getResultRows(result))) }} 个
+                  共 {{ getResultRows(result).length }} 行，空值 {{ getEmptyCount(getResultRows(result), extractResultColumns(getResultRows(result))) }} 个
                 </div>
-                <div v-if="getResultRows(result).length > 0 && getResultColumns(getResultRows(result)).length > 0" class="result-table-wrapper">
+                <div v-if="getResultRows(result).length > 0 && extractResultColumns(getResultRows(result)).length > 0" class="result-table-wrapper">
                   <table class="result-table">
                     <thead>
                       <tr>
-                        <th v-for="col in getResultColumns(getResultRows(result))" :key="col">{{ col }}</th>
+                        <th v-for="col in extractResultColumns(getResultRows(result))" :key="col">{{ col }}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="(row, rowIndex) in getResultRows(result)" :key="rowIndex">
                         <td
-                          v-for="col in getResultColumns(getResultRows(result))"
+                          v-for="col in extractResultColumns(getResultRows(result))"
                           :key="`${rowIndex}-${col}`"
                           :class="{ 'empty-cell': isEmptyCell(row?.[col]) }"
                         >
@@ -1813,5 +2055,178 @@ function saveEvent() {
 
 .log-item.log-error .log-message {
   color: #c62828;
+}
+
+/* 结果查看弹窗样式 */
+.result-dialog-overlay {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.result-dialog {
+  width: 900px;
+  max-width: 90vw;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-close-btn {
+  position: absolute;
+  right: 15px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: #999;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.dialog-close-btn:hover {
+  color: #333;
+}
+
+.result-dialog .dialog-body {
+  padding: 15px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(85vh - 60px);
+}
+
+.result-dialog-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.result-search-input {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.result-search-input:focus {
+  border-color: #4caf50;
+  outline: none;
+}
+
+.result-dialog-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.export-btn {
+  padding: 6px 16px;
+  background: #4caf50;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.export-btn:hover {
+  background: #45a049;
+}
+
+.export-btn.excel {
+  background: #2a7d2a;
+}
+
+.export-btn.excel:hover {
+  background: #236623;
+}
+
+.result-dialog-info {
+  font-size: 13px;
+  color: #666;
+  margin-bottom: 10px;
+}
+
+.result-dialog .result-table-wrapper {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.result-dialog .result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.result-dialog .result-table th,
+.result-dialog .result-table td {
+  border-bottom: 1px solid #f0f0f0;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.result-dialog .result-table th {
+  position: sticky;
+  top: 0;
+  background: #fafafa;
+  color: #333;
+  z-index: 1;
+}
+
+.result-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 15px;
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid #eee;
+}
+
+.page-btn {
+  padding: 6px 16px;
+  background: #f5f5f5;
+  color: #333;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.page-btn:hover:not(:disabled) {
+  background: #e5e5e5;
+}
+
+.page-btn:disabled {
+  background: #f5f5f5;
+  color: #ccc;
+  cursor: not-allowed;
+}
+
+.page-info {
+  font-size: 13px;
+  color: #666;
+}
+
+/* 查看结果按钮 */
+.view-result-btn {
+  padding: 4px 12px;
+  background: #2196f3;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.view-result-btn:hover {
+  background: #1976d2;
 }
 </style>
