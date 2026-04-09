@@ -23,6 +23,7 @@
     "@element-plus/icons-vue": "^2.3.2",
     "electron-updater": "^6.3.9",
     "element-plus": "^2.13.6",
+    "exceljs": "^4.4.0",
     "mysql2": "^3.9.0"
   },
   "devDependencies": {
