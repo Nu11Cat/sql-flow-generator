@@ -54,9 +54,14 @@ const rowSelectionInfo = ref(null)
 const selectedRowIndex = ref(0)
 const pendingParams = ref({})
 const pendingExecutionContext = ref({ completedSteps: [], outputFields: {} })
+const logsBeforeSelection = ref([])
 
 // SQL 导入弹窗
 const showSqlImport = ref(false)
+
+// 执行日志
+const executionLog = ref([])
+const logExpanded = ref(true)
 
 // 监听事件变化，重置参数
 watch(() => props.event, (newEvent) => {
@@ -65,6 +70,8 @@ watch(() => props.event, (newEvent) => {
   conclusion.value = ''
   currentStep.value = 0
   availableVars.value = { params: {}, steps: {} }
+  executionLog.value = []
+  logsBeforeSelection.value = []
   if (newEvent && newEvent.event && newEvent.event.params) {
     newEvent.event.params.forEach(param => {
       paramValues.value[param.name] = ''
@@ -126,6 +133,9 @@ async function executeFlow() {
   stepResults.value = []
   conclusion.value = ''
   currentStep.value = 0
+  executionLog.value = []
+  logsBeforeSelection.value = []
+
   
   try {
     const plainParams = Object.fromEntries(
@@ -155,6 +165,27 @@ async function executeFlow() {
 
 // 处理执行结果（包括需要选择的情况）
 async function handleExecuteResult(result, params) {
+  // 保存执行日志
+  if (Array.isArray(result.executionLog)) {
+    if (result.needsSelection) {
+      // 第一次执行到“待选择”时，保留当前已产生的完整日志
+      executionLog.value = [...result.executionLog]
+      logsBeforeSelection.value = [...result.executionLog]
+    } else {
+      // 继续执行后，拼接“选择前日志 + 继续执行日志”
+      const newLogs = result.executionLog
+      if (newLogs.length > 0) {
+        if (logsBeforeSelection.value.length > 0) {
+          executionLog.value = [...logsBeforeSelection.value, ...newLogs]
+          logsBeforeSelection.value = []
+        } else {
+          executionLog.value = [...newLogs]
+        }
+      }
+    }
+  }
+
+  
   if (result.needsSelection) {
     // 需要用户选择一行
     pendingParams.value = params
@@ -253,6 +284,7 @@ function cancelRowSelection() {
   showRowSelection.value = false
   rowSelectionInfo.value = null
   pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
+  logsBeforeSelection.value = []
   isRunning.value = false
 }
 
@@ -296,6 +328,8 @@ function resetFlow() {
   currentStep.value = 0
   availableVars.value = { params: {}, steps: {} }
   pendingExecutionContext.value = { completedSteps: [], outputFields: {} }
+  executionLog.value = []
+  logsBeforeSelection.value = []
 }
 
 // 获取用户输入参数列表
@@ -461,6 +495,12 @@ function getResultColumns(rows) {
 
 function isEmptyCell(value) {
   return value === null || value === undefined || String(value).trim() === ''
+}
+
+function formatLogTime(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  return date.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
 function formatCell(value) {
@@ -875,6 +915,25 @@ function saveEvent() {
         </div>
       </div>
       
+      <!-- 执行日志 -->
+      <div v-if="executionLog.length > 0" class="log-section">
+        <h3 @click="logExpanded = !logExpanded" class="log-header">
+          <span class="log-toggle">{{ logExpanded ? '▼' : '▶' }}</span>
+          执行日志
+        </h3>
+        <div v-if="logExpanded" class="log-list">
+          <div
+            v-for="(log, index) in executionLog"
+            :key="index"
+            class="log-item"
+            :class="'log-' + log.type"
+          >
+            <span class="log-time">{{ formatLogTime(log.timestamp) }}</span>
+            <span class="log-message">{{ log.message }}</span>
+          </div>
+        </div>
+      </div>
+      
       <!-- 执行结果 -->
       <div v-if="stepResults.length > 0" class="result-section">
         <h3>执行结果</h3>
@@ -952,13 +1011,15 @@ function saveEvent() {
 
 .params-section,
 .steps-section,
-.result-section {
+.result-section,
+.log-section {
   margin-bottom: 20px;
 }
 
 .params-section h3,
 .steps-section h3,
-.result-section h3 {
+.result-section h3,
+.log-section h3 {
   font-size: 16px;
   color: #666;
   margin-bottom: 12px;
@@ -1683,5 +1744,73 @@ function saveEvent() {
 
 .remove-param-btn:hover {
   background: #d32f2f;
+}
+
+/* 执行日志样式 */
+.log-header {
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.log-toggle {
+  font-size: 12px;
+  color: #999;
+}
+
+.log-list {
+  margin-top: 12px;
+  background: #f5f5f5;
+  border-radius: 4px;
+  padding: 10px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.log-item {
+  display: flex;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-family: monospace;
+}
+
+.log-item:last-child {
+  margin-bottom: 0;
+}
+
+.log-time {
+  color: #999;
+  flex-shrink: 0;
+}
+
+.log-message {
+  color: #333;
+  word-break: break-all;
+}
+
+.log-item.log-info {
+  background: #e3f2fd;
+}
+
+.log-item.log-success {
+  background: #e8f5e9;
+}
+
+.log-item.log-warning {
+  background: #fff3e0;
+}
+
+.log-item.log-error {
+  background: #ffebee;
+  color: #c62828;
+}
+
+.log-item.log-error .log-message {
+  color: #c62828;
 }
 </style>

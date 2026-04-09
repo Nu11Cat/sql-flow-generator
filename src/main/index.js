@@ -467,13 +467,28 @@ function normalizeParamValue(value) {
   return String(value).trim()
 }
 
+// 执行日志辅助函数
+function createLog(type, message, data = null) {
+  return {
+    type, // 'info' | 'success' | 'error' | 'warning'
+    message,
+    data,
+    timestamp: new Date().toISOString()
+  }
+}
+
 // 执行SQL流程的内部逻辑
 async function executeFlowInternal(eventId, params, context) {
+  const executionLog = []
+  
   const dbConfig = getDbConfig()
   
   if (!dbConfig) {
-    return { success: false, error: '未配置数据库连接信息，请在配置文件中设置 db 配置' }
+    executionLog.push(createLog('error', '未配置数据库连接信息，请在配置文件中设置 db 配置'))
+    return { success: false, error: '未配置数据库连接信息，请在配置文件中设置 db 配置', executionLog }
   }
+  
+  executionLog.push(createLog('info', '开始执行流程'))
   
   const navConfig = getNavigationConfig()
   let targetEvent = null
@@ -487,7 +502,8 @@ async function executeFlowInternal(eventId, params, context) {
   }
   
   if (!targetEvent) {
-    return { success: false, error: '未找到对应的流程配置' }
+    executionLog.push(createLog('error', '未找到对应的流程配置'))
+    return { success: false, error: '未找到对应的流程配置', executionLog }
   }
   
   let connection = null
@@ -504,11 +520,15 @@ async function executeFlowInternal(eventId, params, context) {
       charset: dbConfig.charset || 'utf8mb4'
     })
     
+    executionLog.push(createLog('info', '数据库连接成功'))
+    
     const steps = targetEvent.steps || []
     const startIndex = context?.nextStepIndex || 0
     
     for (let i = startIndex; i < steps.length; i++) {
       const step = steps[i]
+      
+      executionLog.push(createLog('info', `开始执行步骤${step.step}: ${step.desc || ''}`))
       
       let sql = step.sql || ''
       
@@ -518,6 +538,7 @@ async function executeFlowInternal(eventId, params, context) {
         const normalizedValue = normalizeParamValue(value)
         sql = sql.replace(new RegExp(`\\{${safeKey}\\}|｛${safeKey}｝`, 'g'), normalizedValue)
       }
+      executionLog.push(createLog('info', `替换用户参数后: ${sql}`))
       
       // 替换前置步骤的输出字段
       for (const [key, value] of Object.entries(outputFields)) {
@@ -533,11 +554,13 @@ async function executeFlowInternal(eventId, params, context) {
       })
       
       if (paramsNeedSelection.length > 0) {
+        executionLog.push(createLog('warning', `步骤${step.step}需要用户选择参数`))
         for (const param of paramsNeedSelection) {
           const sourceStepResult = stepResults.find(r => r.step === param.sourceStep)
           
           if (!sourceStepResult || !sourceStepResult.result || sourceStepResult.result.length === 0) {
-            return { success: false, error: `步骤${param.sourceStep}的结果为空，无法提供选择` }
+            executionLog.push(createLog('error', `步骤${param.sourceStep}的结果为空，无法提供选择`))
+            return { success: false, error: `步骤${param.sourceStep}的结果为空，无法提供选择`, executionLog }
           }
           
           // 获取源步骤的 output_field
@@ -558,12 +581,14 @@ async function executeFlowInternal(eventId, params, context) {
               results: toSerializable(sourceStepResult.result)
             },
             completedSteps: toSerializable(stepResults),
-            outputFields: toSerializable(outputFields)
+            outputFields: toSerializable(outputFields),
+            executionLog
           }
         }
       }
       
       // 执行SQL
+      executionLog.push(createLog('info', `执行SQL: ${sql}`))
       const [rows, fields] = await connection.execute(sql)
       
       let resultData = rows
@@ -582,6 +607,8 @@ async function executeFlowInternal(eventId, params, context) {
       }
       resultData = toSerializable(resultData ?? [])
       
+      executionLog.push(createLog('success', `返回 ${resultData.length} 行数据`))
+      
       const stepResult = {
         step: step.step,
         desc: step.desc,
@@ -592,6 +619,7 @@ async function executeFlowInternal(eventId, params, context) {
       
       if (step.output_field && resultData && resultData.length > 0) {
         outputFields[step.output_field] = toSerializable(resultData[0])
+        executionLog.push(createLog('info', `保存变量 ${step.output_field} = ${JSON.stringify(resultData[0])}`))
       }
       
       stepResults.push(stepResult)
@@ -605,11 +633,14 @@ async function executeFlowInternal(eventId, params, context) {
           for (const [key, value] of Object.entries(step.result_map)) {
             if (key === '没有' && resultData.length === 0) {
               shouldContinue = false
+              executionLog.push(createLog('warning', `结果为空，跳过后续步骤`))
             } else if (key !== '没有' && resultData.length > 0) {
               if (value.next === 'conclusion') {
-                return { success: true, conclusion: value.conclusion || key, stepResults: toSerializable(stepResults) }
+                executionLog.push(createLog('success', `流程结束: ${value.conclusion || key}`))
+                return { success: true, conclusion: value.conclusion || key, stepResults: toSerializable(stepResults), executionLog }
               } else {
                 nextStep = value.next
+                executionLog.push(createLog('info', `跳转到步骤 ${nextStep}`))
               }
               break
             }
@@ -627,16 +658,20 @@ async function executeFlowInternal(eventId, params, context) {
       }
     }
     
+    executionLog.push(createLog('success', '流程执行完成'))
+    
     return { 
       success: true, 
       stepResults: toSerializable(stepResults),
       availableVars: {
         params: params || {},
         steps: toSerializable(outputFields)
-      }
+      },
+      executionLog
     }
   } catch (error) {
-    return { success: false, error: error.message, stepResults: toSerializable(stepResults) }
+    executionLog.push(createLog('error', `执行失败: ${error.message}`))
+    return { success: false, error: error.message, stepResults: toSerializable(stepResults), executionLog }
   } finally {
     if (connection) {
       await connection.end()
@@ -651,7 +686,7 @@ ipcMain.handle('execute-flow', async (event, { eventId, params }) => {
 
 // continue-flow: 用户选择后的继续执行
 ipcMain.handle('continue-flow', async (event, { eventId, params, selections }) => {
-  const { selectedRow, completedSteps, outputFields, nextStepIndex, paramName, sourceField } = selections
+  const { selectedRow, completedSteps, outputFields, nextStepIndex, paramName, sourceField, selectedIndex } = selections
   
   // 构建用户选择的值，确保可以被序列化
   const userSelections = { ...params }
@@ -662,11 +697,18 @@ ipcMain.handle('continue-flow', async (event, { eventId, params, selections }) =
   }
   
   // 继续执行
-  return executeFlowInternal(eventId, userSelections, {
+  const result = await executeFlowInternal(eventId, userSelections, {
     completedSteps,
     outputFields,
     nextStepIndex
   })
+  
+  // 如果是新流程，则添加继续执行的日志前缀
+  if (result.executionLog && result.executionLog.length > 0) {
+    result.executionLog.unshift(createLog('info', `用户选择了第 ${selectedIndex + 1} 行，继续执行...`))
+  }
+  
+  return result
 })
 
 // This method will be called when Electron has finished
