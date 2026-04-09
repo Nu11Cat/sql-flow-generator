@@ -1,6 +1,10 @@
 <script setup>
 import { ref, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import SqlImportDialog from './SqlImportDialog.vue'
+import { EditorView, basicSetup } from 'codemirror'
+import { sql } from '@codemirror/lang-sql'
+import { EditorState } from '@codemirror/state'
+import { format as formatSql } from 'sql-formatter'
 
 
 const emit = defineEmits(['update-event'])
@@ -27,6 +31,10 @@ const dialogTitle = ref('')
 const dialogType = ref('')
 const dialogData = ref({})
 const dialogFirstInputRef = ref(null)
+
+// SQL 编辑器
+const sqlEditorRef = ref(null)
+let sqlEditorView = null
 
 
 // 参数输入值
@@ -92,6 +100,22 @@ watch(showDialog, (visible) => {
     nextTick(() => {
       dialogFirstInputRef.value?.focus()
       dialogFirstInputRef.value?.select?.()
+      if (dialogType.value === 'add-step' || dialogType.value === 'edit-step') {
+        nextTick(() => {
+          initSqlEditor(sqlEditorRef.value)
+        })
+      }
+    })
+  } else {
+    destroySqlEditor()
+  }
+})
+
+watch(dialogType, (type) => {
+  if ((type === 'add-step' || type === 'edit-step') && showDialog.value) {
+    destroySqlEditor()
+    nextTick(() => {
+      initSqlEditor(sqlEditorRef.value)
     })
   }
 })
@@ -488,6 +512,16 @@ function handleSqlImport(data) {
   if (data) {
     dialogData.value.sql = data.sql
     
+    if (sqlEditorView) {
+      sqlEditorView.dispatch({
+        changes: {
+          from: 0,
+          to: sqlEditorView.state.doc.length,
+          insert: data.sql
+        }
+      })
+    }
+    
     if (data.params && props.event && props.event.event) {
       const existingParams = props.event.event.params || []
       const existingNames = existingParams.map(p => p.name)
@@ -637,8 +671,88 @@ function getStepFields(currentStepNum) {
   return fields
 }
 
-// 在 textarea 光标位置插入文本
+// 格式化 SQL
+function formatSqlText() {
+  if (!dialogData.value.sql) return
+  try {
+    dialogData.value.sql = formatSql(dialogData.value.sql, {
+      language: 'mysql',
+      keywordCase: 'upper',
+      indentStyle: 'standard',
+      tabWidth: 2,
+      linesBetweenQueries: 2
+    })
+    if (sqlEditorView) {
+      sqlEditorView.dispatch({
+        changes: {
+          from: 0,
+          to: sqlEditorView.state.doc.length,
+          insert: dialogData.value.sql
+        }
+      })
+    }
+  } catch (e) {
+    console.error('SQL 格式化失败:', e)
+  }
+}
+
+// 初始化 SQL 编辑器
+function initSqlEditor(container) {
+  if (!container || sqlEditorView) return
+  
+  const extensions = [
+    basicSetup,
+    sql(),
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) {
+        dialogData.value.sql = update.state.doc.toString()
+      }
+    }),
+    EditorView.theme({
+      '&': {
+        height: '120px',
+        fontSize: '13px'
+      },
+      '.cm-scroller': {
+        overflow: 'auto'
+      },
+      '.cm-content': {
+        fontFamily: 'monospace'
+      }
+    })
+  ]
+
+  const state = EditorState.create({
+    doc: dialogData.value.sql || '',
+    extensions
+  })
+
+  sqlEditorView = new EditorView({
+    state,
+    parent: container
+  })
+}
+
+// 销毁 SQL 编辑器
+function destroySqlEditor() {
+  if (sqlEditorView) {
+    sqlEditorView.destroy()
+    sqlEditorView = null
+  }
+}
+
+// 在编辑器光标位置插入文本
 function insertTextIntoSql(text) {
+  if (sqlEditorView) {
+    const pos = sqlEditorView.state.selection.main.head
+    sqlEditorView.dispatch({
+      changes: { from: pos, insert: text },
+      selection: { anchor: pos + text.length }
+    })
+    sqlEditorView.focus()
+    return
+  }
+  
   const textarea = document.querySelector('.sql-textarea')
   if (!textarea) return
 
@@ -1025,7 +1139,12 @@ function saveEvent() {
             </div>
             <div class="form-group">
               <label>SQL语句</label>
-              <textarea v-model="dialogData.sql" class="sql-textarea" rows="5" placeholder="SELECT * FROM table WHERE condition = '{param}'"></textarea>
+              <div class="sql-editor-toolbar">
+                <button type="button" class="format-sql-btn" @click="formatSqlText">
+                  格式化
+                </button>
+              </div>
+              <div ref="sqlEditorRef" class="sql-editor-container"></div>
             </div>
             <div class="sql-import-row">
               <button type="button" class="import-sql-btn" @click="openSqlImport">
@@ -2004,8 +2123,36 @@ function saveEvent() {
   background: #1976d2;
 }
 
-.sql-textarea {
-  font-family: monospace;
+.sql-editor-toolbar {
+  margin-bottom: 8px;
+}
+
+.format-sql-btn {
+  padding: 4px 12px;
+  background: #4caf50;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.format-sql-btn:hover {
+  background: #45a049;
+}
+
+.sql-editor-container {
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.sql-editor-container .cm-editor {
+  height: 120px;
+}
+
+.sql-editor-container .cm-focused {
+  outline: none;
 }
 
 /* 行选择弹窗 */
