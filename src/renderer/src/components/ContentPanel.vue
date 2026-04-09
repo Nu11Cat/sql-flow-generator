@@ -46,7 +46,7 @@ const conclusion = ref('')
 
 // 可用变量
 const availableVars = ref({ params: {}, steps: {} })
-const varsExpanded = ref(true)
+const varsExpanded = ref(false)
 
 // 行选择弹窗
 const showRowSelection = ref(false)
@@ -61,7 +61,7 @@ const showSqlImport = ref(false)
 
 // 执行日志
 const executionLog = ref([])
-const logExpanded = ref(true)
+const logExpanded = ref(false)
 
 // 监听事件变化，重置参数
 watch(() => props.event, (newEvent) => {
@@ -1025,6 +1025,14 @@ function saveEvent() {
   margin-bottom: 12px;
 }
 
+.log-section {
+  margin-top: 20px;
+  padding: 15px;
+  background: #f5f5f5;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
 .section-header {
   display: flex;
   justify-content: space-between;
@@ -1323,13 +1331,14 @@ function saveEvent() {
   border-radius: 4px;
 }
 
-.vars-header {
+.vars-section .vars-header,
+.log-section .log-header {
   cursor: pointer;
   user-select: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 16px;
   color: #666;
   margin: 0;
 }
@@ -1747,14 +1756,6 @@ function saveEvent() {
 }
 
 /* 执行日志样式 */
-.log-header {
-  cursor: pointer;
-  user-select: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .log-toggle {
   font-size: 12px;
   color: #999;
