@@ -673,24 +673,23 @@ function getStepFields(currentStepNum) {
 
 // 格式化 SQL
 function formatSqlText() {
-  if (!dialogData.value.sql) return
+  if (!dialogData.value.sql || !sqlEditorView) return
   try {
-    dialogData.value.sql = formatSql(dialogData.value.sql, {
+    const formatted = formatSql(dialogData.value.sql, {
       language: 'mysql',
       keywordCase: 'upper',
       indentStyle: 'standard',
       tabWidth: 2,
       linesBetweenQueries: 2
     })
-    if (sqlEditorView) {
-      sqlEditorView.dispatch({
-        changes: {
-          from: 0,
-          to: sqlEditorView.state.doc.length,
-          insert: dialogData.value.sql
-        }
-      })
-    }
+    sqlEditorView.dispatch({
+      changes: {
+        from: 0,
+        to: sqlEditorView.state.doc.length,
+        insert: formatted
+      }
+    })
+    dialogData.value.sql = formatted
   } catch (e) {
     console.error('SQL 格式化失败:', e)
   }
@@ -711,10 +710,12 @@ function initSqlEditor(container) {
     EditorView.theme({
       '&': {
         height: '120px',
+        minHeight: '120px',
         fontSize: '13px'
       },
       '.cm-scroller': {
-        overflow: 'auto'
+        overflow: 'auto',
+        maxHeight: '200px'
       },
       '.cm-content': {
         fontFamily: 'monospace'
@@ -2145,10 +2146,12 @@ function saveEvent() {
   border: 1px solid #ddd;
   border-radius: 4px;
   overflow: hidden;
+  min-width: 400px;
 }
 
 .sql-editor-container .cm-editor {
   height: 120px;
+  min-height: 120px;
 }
 
 .sql-editor-container .cm-focused {

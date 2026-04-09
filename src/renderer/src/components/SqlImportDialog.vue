@@ -102,7 +102,9 @@ function addWhereCondition() {
   whereConditions.value.push({
     field: tableColumns.value.length > 0 ? tableColumns.value[0].COLUMN_NAME : '',
     operator: '=',
-    value: ''
+    value: '',
+    showDropdown: false,
+    searchQuery: ''
   })
 }
 
@@ -265,18 +267,48 @@ watch(() => props.visible, (newVal) => {
             <div v-if="whereConditions.length === 0" class="empty-hint small">暂无条件（SQL 将查询所有数据）</div>
             <div v-else class="where-list">
               <div v-for="(cond, index) in whereConditions" :key="index" class="where-item">
-                <select v-model="cond.field" class="where-field">
-                  <option v-for="col in tableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
-                    {{ col.COLUMN_NAME }}
-                  </option>
-                </select>
+                <div class="where-field-wrapper">
+                  <input
+                    v-model="cond.searchQuery"
+                    type="text"
+                    class="where-field-search"
+                    placeholder="搜索字段..."
+                    @focus="cond.showDropdown = true"
+                    @blur="setTimeout(() => cond.showDropdown = false, 200)"
+                  />
+                  <button 
+                    class="where-field-dropdown-btn"
+                    @click.stop="cond.showDropdown = !cond.showDropdown"
+                    title="显示字段列表"
+                  >▾</button>
+                  <div 
+                    v-if="cond.showDropdown" 
+                    class="where-field-dropdown"
+                  >
+                    <div 
+                      v-for="col in tableColumns.filter(c => 
+                        !cond.searchQuery || c.COLUMN_NAME.toLowerCase().includes(cond.searchQuery.toLowerCase())
+                      )"
+                      :key="col.COLUMN_NAME"
+                      class="where-field-option"
+                      :class="{ selected: cond.field === col.COLUMN_NAME }"
+                      @mousedown.prevent="cond.field = col.COLUMN_NAME; cond.showDropdown = false; cond.searchQuery = ''"
+                    >
+                      <span class="option-name">{{ col.COLUMN_NAME }}</span>
+                      <span class="option-type">{{ col.DATA_TYPE }}</span>
+                    </div>
+                    <div v-if="tableColumns.filter(c => !cond.searchQuery || c.COLUMN_NAME.toLowerCase().includes(cond.searchQuery.toLowerCase())).length === 0" class="where-field-empty">
+                      未找到匹配
+                    </div>
+                  </div>
+                </div>
                 <select v-model="cond.operator" class="where-operator">
                   <option value="=">=</option>
-                  <option value="<>"><></option>
-                  <option value=">">></option>
-                  <option value="<"><</option>
-                  <option value=">=">>=</option>
-                  <option value="<="><=</option>
+                  <option value="&lt;&gt;">&lt;&gt;</option>
+                  <option value="&gt;">&gt;</option>
+                  <option value="&lt;">&lt;</option>
+                  <option value="&gt;=">&gt;=</option>
+                  <option value="&lt;=">&lt;=</option>
                   <option value="LIKE">LIKE</option>
                   <option value="IN">IN</option>
                 </select>
@@ -610,19 +642,103 @@ watch(() => props.visible, (newVal) => {
   align-items: center;
 }
 
-.where-field, .where-operator {
+.where-field-wrapper {
+  position: relative;
+  min-width: 150px;
+  display: flex;
+}
+
+.where-field-search {
+  flex: 1;
   padding: 6px 10px;
+  padding-right: 30px;
   border: 1px solid #ddd;
   border-radius: 4px;
   font-size: 13px;
+  font-family: monospace;
 }
 
-.where-field {
-  min-width: 120px;
+.where-field-search:focus {
+  border-color: #4caf50;
+  outline: none;
+}
+
+.where-field-dropdown-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #999;
+  font-size: 14px;
+  padding: 4px;
+}
+
+.where-field-dropdown-btn:hover {
+  color: #666;
+}
+
+.where-field-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 100;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.where-field-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.where-field-option:last-child {
+  border-bottom: none;
+}
+
+.where-field-option:hover {
+  background: #e8f5e9;
+}
+
+.where-field-option.selected {
+  background: #c8e6c9;
+}
+
+.option-name {
+  font-family: monospace;
+  color: #333;
+}
+
+.option-type {
+  color: #999;
+  font-size: 12px;
+}
+
+.where-field-empty {
+  padding: 10px;
+  text-align: center;
+  color: #999;
+  font-size: 12px;
 }
 
 .where-operator {
   min-width: 70px;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
 }
 
 .where-value {
